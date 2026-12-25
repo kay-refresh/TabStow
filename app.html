@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CustomTabsRecord</title>
+  <link rel="stylesheet" href="src/tokens.css">
+  <link rel="stylesheet" href="src/app.css">
+</head>
+<body>
+  <div class="page">
+    <header class="masthead">
+      <div class="masthead__brand">
+        <h1 class="masthead__title">CustomTabsRecord</h1>
+        <p class="masthead__meta">本地标签页记录 · 仅存本机</p>
+      </div>
+      <div class="masthead__status" id="backup-hint" hidden></div>
+    </header>
+
+    <nav class="nav" id="nav" aria-label="主导航">
+      <a href="#current" data-route="current">当前标签</a>
+      <a href="#records" data-route="records">已保存记录</a>
+      <a href="#rules" data-route="rules">分组规则</a>
+      <a href="#trash" data-route="trash">回收站</a>
+      <a href="#backup" data-route="backup">备份与恢复</a>
+      <a href="#settings" data-route="settings">设置</a>
+    </nav>
+
+    <div id="crash-banner" class="crash-banner" role="status" hidden></div>
+
+    <main id="view" class="view"></main>
+    <section id="recent-closed-slot" class="recent-slot" hidden></section>
+
+    <footer class="foot">
+      <span id="db-status" class="foot__status">初始化中…</span>
+      <span class="foot__meta">v1.0.0 · 纯本地</span>
+    </footer>
+  </div>
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

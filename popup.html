@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CustomTabsRecord</title>
+  <link rel="stylesheet" href="src/tokens.css">
+  <link rel="stylesheet" href="src/popup.css">
+</head>
+<body class="popup">
+  <header class="popup__head">
+    <h1 class="popup__title">CustomTabsRecord</h1>
+    <p class="popup__meta">纯本地标签页记录</p>
+  </header>
+
+  <div id="backup-banner" class="popup__banner" hidden></div>
+
+  <div class="popup__body">
+    <button id="save-window" class="btn btn--primary btn--block" type="button">保存当前窗口</button>
+    <p id="save-status" class="popup__status" role="status" aria-live="polite" hidden></p>
+
+    <section class="popup__section" aria-labelledby="recent-title">
+      <h2 id="recent-title" class="popup__section-title">最近记录</h2>
+      <div id="recent-list" class="popup__list"></div>
+    </section>
+
+    <button id="open-app" class="btn btn--block" type="button">打开管理页</button>
+  </div>
+  <script type="module" src="src/popup.js"></script>
+</body>
+</html>
