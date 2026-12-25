@@ -34,6 +34,18 @@ TabStow 用于把当前窗口、选中标签或全部窗口保存成可搜索、
 4. 点击“加载已解压的扩展程序”，选择仓库根目录。
 5. 建议将扩展固定到工具栏，方便使用 Popup 和快捷键。
 
+## 打包与发布
+
+生成用于 GitHub Release 的扩展压缩包：
+
+```bash
+bash scripts/package.sh
+```
+
+脚本会读取 `manifest.json` 的版本号，在 `dist/` 下生成 `TabStow-v<version>.zip`，只包含扩展运行所需文件，不包含文档、脚本和 `.git`。`dist/` 已被 `.gitignore` 忽略，不会提交进仓库。
+
+从 GitHub Release 下载 zip 并解压后，在 `chrome://extensions` 开启开发者模式，点击“加载已解压的扩展程序”，选择解压后的目录即可。本项目不发布到 Chrome Web Store。
+
 ## 使用
 
 ### Popup
@@ -134,6 +146,8 @@ AI 默认关闭。在“设置 → AI 增强”中填写：
 │   ├── settings-view.js   # 设置界面
 │   ├── popup.js           # Popup 逻辑
 │   └── *.css              # 设计 token 与界面样式
+├── scripts/
+│   └── package.sh         # 生成 GitHub Release 用扩展压缩包
 ├── PRD.md                 # 需求、数据模型与测试用例
 └── README.md
 ```
