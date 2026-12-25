@@ -95,7 +95,7 @@ async function refreshBackupHint() {
     mount(el, text, ' · ', h('a', { class: 'masthead__status-link', href: '#backup' }, '去备份'));
     el.hidden = false;
   } catch (err) {
-    console.error('[CustomTabsRecord] backup reminder failed', err);
+    console.error('[TabStow] backup reminder failed', err);
   }
 }
 
@@ -138,7 +138,7 @@ async function restoreCrashSession() {
       showToast({ message: '恢复失败：未能打开任何标签', type: 'error', duration: 7000 });
     }
   } catch (err) {
-    console.error('[CustomTabsRecord] restore crash session failed', err);
+    console.error('[TabStow] restore crash session failed', err);
     showToast({ message: `恢复失败：${err.message || err}`, type: 'error', duration: 7000 });
   } finally {
     crashRestoring = false;
@@ -149,7 +149,7 @@ async function dismissCrashBanner() {
   try {
     await clearCrashPrompt();
   } catch (err) {
-    console.error('[CustomTabsRecord] clear crash prompt failed', err);
+    console.error('[TabStow] clear crash prompt failed', err);
   }
   crashRecord = null;
   await refreshCrashBanner();
@@ -204,7 +204,7 @@ async function refreshCrashBanner() {
     );
     el.hidden = false;
   } catch (err) {
-    console.error('[CustomTabsRecord] crash banner failed', err);
+    console.error('[TabStow] crash banner failed', err);
   }
 }
 
@@ -229,7 +229,7 @@ function renderRoute() {
     }
   }
 
-  document.title = `${route.title} · CustomTabsRecord`;
+  document.title = `${route.title} · TabStow`;
 
   const view = document.getElementById('view');
   const recentSlot = document.getElementById('recent-closed-slot');
@@ -312,7 +312,7 @@ async function boot() {
     const { schemaVersion } = await initDb();
     status.textContent = `数据已就绪 · IndexedDB schema v${schemaVersion}`;
   } catch (err) {
-    console.error('[CustomTabsRecord] db init failed', err);
+    console.error('[TabStow] db init failed', err);
     status.textContent = `数据初始化失败：${err.message}`;
     status.classList.add('foot__status--error');
   }

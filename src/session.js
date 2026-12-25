@@ -141,6 +141,6 @@ export function ensureHeartbeatAlarm() {
   try {
     chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: SESSION_HEARTBEAT_PERIOD_MIN });
   } catch (err) {
-    console.warn('[CustomTabsRecord] heartbeat alarm schedule failed', err);
+    console.warn('[TabStow] heartbeat alarm schedule failed', err);
   }
 }

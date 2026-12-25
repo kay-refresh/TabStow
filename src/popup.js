@@ -70,7 +70,7 @@ async function loadBackupBanner() {
     );
     backupBanner.hidden = false;
   } catch (err) {
-    console.error('[CustomTabsRecord] read backup reminder failed', err);
+    console.error('[TabStow] read backup reminder failed', err);
     backupBanner.hidden = true;
   }
 }
@@ -106,7 +106,7 @@ async function loadRecent() {
       }),
     );
   } catch (err) {
-    console.error('[CustomTabsRecord] read recent records failed', err);
+    console.error('[TabStow] read recent records failed', err);
     mount(recentList, h('p', { class: 'popup__empty popup__status--error' }, `读取记录失败：${err.message || err}`));
   }
 }
@@ -146,7 +146,7 @@ async function doSave() {
     setStatus(`已保存 ${total} 个标签`);
     await loadRecent();
   } catch (err) {
-    console.error('[CustomTabsRecord] popup save failed', err);
+    console.error('[TabStow] popup save failed', err);
     setStatus(`保存失败：${err.message || err}`, true);
   } finally {
     saving = false;

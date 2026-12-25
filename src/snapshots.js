@@ -220,14 +220,14 @@ export async function syncAutoSnapshotAlarm(settings) {
       const pending = chrome.alarms.clear(AUTO_SNAPSHOT_ALARM);
       if (pending && typeof pending.then === 'function') await pending;
     } catch (err) {
-      console.warn('[CustomTabsRecord] auto snapshot alarm clear failed', err);
+      console.warn('[TabStow] auto snapshot alarm clear failed', err);
     }
   }
   if (cfg.enabled && typeof chrome.alarms.create === 'function') {
     try {
       chrome.alarms.create(AUTO_SNAPSHOT_ALARM, { periodInMinutes: cfg.intervalMin });
     } catch (err) {
-      console.warn('[CustomTabsRecord] auto snapshot alarm schedule failed', err);
+      console.warn('[TabStow] auto snapshot alarm schedule failed', err);
     }
   }
   return cfg;

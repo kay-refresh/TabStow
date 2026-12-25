@@ -680,7 +680,7 @@ async function applyChange(field, rawValue, inputEl) {
     try {
       await cleanupExpiredTrash();
     } catch (err) {
-      console.warn('[CustomTabsRecord] trash cleanup after settings failed', err);
+      console.warn('[TabStow] trash cleanup after settings failed', err);
     }
   }
 
@@ -709,7 +709,7 @@ function onChange(e) {
   saveChain = saveChain
     .then(() => applyChange(field, value, input))
     .catch(async (err) => {
-      console.error('[CustomTabsRecord] save settings failed', err);
+      console.error('[TabStow] save settings failed', err);
       showToast({ message: `保存设置失败：${err.message || err}`, type: 'error', duration: 5000 });
       await refresh();
     });

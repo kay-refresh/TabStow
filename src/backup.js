@@ -14,7 +14,8 @@ import {
   recentClosedLimit,
 } from './recent-closed.js';
 
-export const BACKUP_APP = 'CustomTabsRecord';
+export const BACKUP_APP = 'TabStow';
+const LEGACY_BACKUP_APPS = new Set(['CustomTabsRecord']);
 const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
 
 function pad2(n) {
@@ -219,8 +220,8 @@ export function parseBackupText(text, fileName = '') {
   if (!isPlainObject(raw)) {
     throw new Error('备份文件内容不是有效的 JSON 对象');
   }
-  if (raw.app !== BACKUP_APP) {
-    throw new Error('不是 CustomTabsRecord 的备份文件');
+  if (raw.app !== BACKUP_APP && !LEGACY_BACKUP_APPS.has(raw.app)) {
+    throw new Error('不是 TabStow 的备份文件');
   }
   if (raw.schemaVersion !== SCHEMA_VERSION) {
     throw new Error(`不支持的备份版本：${raw.schemaVersion}（当前仅支持 v${SCHEMA_VERSION}）`);

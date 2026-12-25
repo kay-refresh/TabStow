@@ -180,7 +180,7 @@ export function renderHtml(records, { generatedAt = Date.now(), scope = 'all' } 
     ? records.slice(0, 1)
     : [...records].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const record = single ? list[0] || null : null;
-  const title = record ? record.name || '未命名记录' : 'CustomTabsRecord 导出';
+  const title = record ? record.name || '未命名记录' : 'TabStow 导出';
   const metaLine = record
     ? recordMetaLine(record)
     : `导出时间：${formatTime(generatedAt)} · 共 ${list.length} 条记录`;
@@ -214,12 +214,12 @@ export function renderHtml(records, { generatedAt = Date.now(), scope = 'all' } 
 <body>
 <main class="wrap">
 <header class="page-head">
-<p class="kicker">CustomTabsRecord</p>
+<p class="kicker">TabStow</p>
 <h1>${esc(title)}</h1>
 <p class="meta">${esc(metaLine)}</p>
 </header>
 ${body}
-<footer class="page-foot">由 CustomTabsRecord 本地导出 · 生成时间：${esc(formatTime(generatedAt))}</footer>
+<footer class="page-foot">由 TabStow 本地导出 · 生成时间：${esc(formatTime(generatedAt))}</footer>
 </main>
 </body>
 </html>
@@ -303,7 +303,7 @@ export function renderMarkdown(records, { generatedAt = Date.now(), scope = 'all
     }
   } else {
     lines.push(
-      '# CustomTabsRecord 导出',
+      '# TabStow 导出',
       '',
       `- 导出时间：${formatTime(generatedAt)}`,
       `- 记录数：${list.length}`,

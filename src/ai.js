@@ -310,7 +310,7 @@ export async function enrichRecordWithAI(recordId) {
     return { updated: true, ...applied };
   } catch (err) {
     const safe = sanitizeAiError(err, config && config.apiKey);
-    console.warn('[CustomTabsRecord] AI enrich failed', safe);
+    console.warn('[TabStow] AI enrich failed', safe);
     return { updated: false, error: safe };
   }
 }

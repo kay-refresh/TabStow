@@ -39,7 +39,7 @@ async function applyGroup(windowId, group, tabIds) {
     if (color) props.color = color;
     await chrome.tabGroups.update(groupId, props);
   } catch (err) {
-    console.warn('[CustomTabsRecord] restore group failed', group.name, err);
+    console.warn('[TabStow] restore group failed', group.name, err);
   }
 }
 

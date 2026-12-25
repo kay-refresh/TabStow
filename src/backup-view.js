@@ -69,7 +69,7 @@ async function refresh() {
     state.dirHandle = dirHandle;
     state.error = null;
   } catch (err) {
-    console.error('[CustomTabsRecord] read backup state failed', err);
+    console.error('[TabStow] read backup state failed', err);
     state.error = err;
   }
   state.loading = false;
@@ -419,7 +419,7 @@ async function writeBackupToHandle(handle) {
     state.reauth = false;
     showToast({ message: `已备份到 ${handle.name}/${fileName}`, type: 'success', duration: 4000 });
   } catch (err) {
-    console.error('[CustomTabsRecord] backup failed', err);
+    console.error('[TabStow] backup failed', err);
     showToast({ message: `备份失败：${errMessage(err)}`, type: 'error', duration: 6000 });
   } finally {
     state.busy = false;
@@ -465,7 +465,7 @@ async function handleBackupNow() {
     try {
       await storeDirHandle(picked);
     } catch (err) {
-      console.error('[CustomTabsRecord] save dir handle failed', err);
+      console.error('[TabStow] save dir handle failed', err);
       state.busy = false;
       state.busyKind = '';
       showToast({ message: `保存目录授权失败：${errMessage(err)}`, type: 'error', duration: 6000 });
@@ -564,7 +564,7 @@ async function handleDownload() {
     notifyBackupMetaChanged();
     showToast({ message: `已下载 ${fileName}`, type: 'success', duration: 4000 });
   } catch (err) {
-    console.error('[CustomTabsRecord] download backup failed', err);
+    console.error('[TabStow] download backup failed', err);
     showToast({ message: `下载备份失败：${errMessage(err)}`, type: 'error', duration: 6000 });
   } finally {
     state.busy = false;
@@ -686,7 +686,7 @@ async function executeImport(mode) {
       });
     }
   } catch (err) {
-    console.error('[CustomTabsRecord] restore failed', err);
+    console.error('[TabStow] restore failed', err);
     state.confirmOverwrite = false;
     state.importError = `${mode === 'overwrite' ? '覆盖' : '合并'}恢复失败：${errMessage(err)}（现有数据未变更）`;
     showToast({ message: `恢复失败：${errMessage(err)}`, type: 'error', duration: 6000 });

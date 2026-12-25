@@ -56,14 +56,14 @@ export async function saveSelection({ picked, name, closeAfterSave }) {
       try {
         await chrome.tabs.remove(closedTabs.map((t) => t.tabId));
       } catch (err) {
-        console.warn('[CustomTabsRecord] bulk tab close failed, retrying one by one', err);
+        console.warn('[TabStow] bulk tab close failed, retrying one by one', err);
         const closed = [];
         for (const t of closedTabs) {
           try {
             await chrome.tabs.remove(t.tabId);
             closed.push(t);
           } catch (e) {
-            console.warn('[CustomTabsRecord] couldn\'t close tab', t.tabId, e);
+            console.warn('[TabStow] couldn\'t close tab', t.tabId, e);
           }
         }
         closedTabs = closed;

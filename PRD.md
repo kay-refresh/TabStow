@@ -1,4 +1,4 @@
-# CustomTabsRecord — 轻量 PRD
+# TabStow — 轻量 PRD
 
 版本：v1.0（M9 已实现）
 日期：2026-12-25
@@ -201,7 +201,7 @@ interface Settings {
 ```json
 {
   "schemaVersion": 1,
-  "app": "CustomTabsRecord",
+  "app": "TabStow",
   "exportedAt": 1766550000000,
   "records": [],
   "rules": [],
@@ -211,7 +211,7 @@ interface Settings {
 }
 ```
 
-恢复时校验 `app` 与 `schemaVersion`；不匹配则拒绝并提示。
+恢复时校验 `app` 与 `schemaVersion`；不匹配则拒绝并提示。新备份写入 `app: "TabStow"`，同时兼容导入旧版 `app: "CustomTabsRecord"` 备份。
 
 ## 4. 版本范围
 

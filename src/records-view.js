@@ -184,7 +184,7 @@ async function refresh() {
       }
     }
   } catch (err) {
-    console.error('[CustomTabsRecord] read records failed', err);
+    console.error('[TabStow] read records failed', err);
     state.error = err;
   }
   state.loading = false;
@@ -729,7 +729,7 @@ async function commitRename(recordId) {
     showToast({ message: '已重命名', type: 'success', duration: 2500 });
   } catch (err) {
     record.name = prevName;
-    console.error('[CustomTabsRecord] rename failed', err);
+    console.error('[TabStow] rename failed', err);
     showToast({ message: `重命名失败：${err.message}`, type: 'error', duration: 5000 });
   }
   if (active) render();
@@ -753,7 +753,7 @@ async function doDeleteRecord(recordId) {
     if (active) render();
     refresh();
   } catch (err) {
-    console.error('[CustomTabsRecord] delete record failed', err);
+    console.error('[TabStow] delete record failed', err);
     showToast({ message: `删除失败：${err.message}`, type: 'error', duration: 6000 });
     refresh();
   } finally {
@@ -784,7 +784,7 @@ async function doDeleteTab(recordId, tabId) {
     showToast({ message: '标签已移入回收站', type: 'success', duration: 3000 });
     if (active) render();
   } catch (err) {
-    console.error('[CustomTabsRecord] delete record tab failed', err);
+    console.error('[TabStow] delete record tab failed', err);
     showToast({ message: `删除标签失败：${err.message}`, type: 'error', duration: 6000 });
     refresh();
   } finally {
@@ -832,7 +832,7 @@ async function doMoveTab(recordId, tabId, targetKey) {
     });
     if (active) render();
   } catch (err) {
-    console.error('[CustomTabsRecord] move tab failed', err);
+    console.error('[TabStow] move tab failed', err);
     state.moveTabId = null;
     showToast({ message: `移动失败：${err.message}`, type: 'error', duration: 6000 });
     refresh();
@@ -865,7 +865,7 @@ async function doRestore(recordId, mode) {
       });
     }
   } catch (err) {
-    console.error('[CustomTabsRecord] restore failed', err);
+    console.error('[TabStow] restore failed', err);
     showToast({ message: `恢复失败：${err.message}`, type: 'error', duration: 7000 });
   } finally {
     busy = false;
@@ -895,7 +895,7 @@ async function doExport(records, format, { scope, recordName }) {
       duration: 4000,
     });
   } catch (err) {
-    console.error('[CustomTabsRecord] export failed', err);
+    console.error('[TabStow] export failed', err);
     showToast({ message: `导出失败：${err.message}`, type: 'error', duration: 6000 });
   } finally {
     exporting = false;

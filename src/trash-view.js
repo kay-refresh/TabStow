@@ -56,7 +56,7 @@ async function refresh() {
       showToast({ message: `已自动清理 ${removed} 个过期项`, type: 'success', duration: 3500 });
     }
   } catch (err) {
-    console.error('[CustomTabsRecord] read trash failed', err);
+    console.error('[TabStow] read trash failed', err);
     state.error = err;
   }
   state.loading = false;
@@ -281,7 +281,7 @@ async function doRestore(id) {
       });
     }
   } catch (err) {
-    console.error('[CustomTabsRecord] restore trash item failed', err);
+    console.error('[TabStow] restore trash item failed', err);
     showToast({ message: `恢复失败：${errMessage(err)}`, type: 'error', duration: 6000 });
   } finally {
     state.busy = false;
@@ -298,7 +298,7 @@ async function doClear() {
     state.confirming = false;
     showToast({ message: '回收站已清空', type: 'success', duration: 3500 });
   } catch (err) {
-    console.error('[CustomTabsRecord] clear trash failed', err);
+    console.error('[TabStow] clear trash failed', err);
     showToast({ message: `清空失败：${errMessage(err)}`, type: 'error', duration: 6000 });
   } finally {
     state.busy = false;

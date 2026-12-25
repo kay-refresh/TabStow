@@ -30,18 +30,18 @@ async function ensureDataReady() {
   try {
     await initDb();
   } catch (err) {
-    console.error('[CustomTabsRecord] init failed', err);
+    console.error('[TabStow] init failed', err);
   }
   try {
     chrome.alarms.create(TRASH_ALARM, { periodInMinutes: 24 * 60 });
   } catch (err) {
-    console.warn('[CustomTabsRecord] trash alarm schedule failed', err);
+    console.warn('[TabStow] trash alarm schedule failed', err);
   }
   ensureHeartbeatAlarm();
   try {
     await syncAutoSnapshotAlarm();
   } catch (err) {
-    console.error('[CustomTabsRecord] auto snapshot alarm sync failed', err);
+    console.error('[TabStow] auto snapshot alarm sync failed', err);
   }
   await runTrashCleanup();
 }
@@ -50,7 +50,7 @@ async function runTrashCleanup() {
   try {
     await cleanupExpiredTrash();
   } catch (err) {
-    console.error('[CustomTabsRecord] trash cleanup failed', err);
+    console.error('[TabStow] trash cleanup failed', err);
   }
 }
 
@@ -86,7 +86,7 @@ async function initTabCache() {
   try {
     tabs = await chrome.tabs.query({});
   } catch (err) {
-    console.warn('[CustomTabsRecord] tab cache init query failed', err);
+    console.warn('[TabStow] tab cache init query failed', err);
   }
   const area = sessionStorageArea();
   const writes = {};
@@ -107,7 +107,7 @@ async function initTabCache() {
       await area.set(writes);
     }
   } catch (err) {
-    console.warn('[CustomTabsRecord] tab cache persist failed', err);
+    console.warn('[TabStow] tab cache persist failed', err);
   }
 }
 
@@ -123,7 +123,7 @@ async function ensureTabCacheLoaded() {
       if (value && value.id != null) tabCache.set(value.id, value);
     }
   } catch (err) {
-    console.warn('[CustomTabsRecord] tab cache load failed', err);
+    console.warn('[TabStow] tab cache load failed', err);
   }
 }
 
@@ -148,7 +148,7 @@ function cacheTab(tab) {
     const pending = area.set({ [tabCacheKey(meta.id)]: meta });
     if (pending && typeof pending.catch === 'function') pending.catch(() => {});
   } catch (err) {
-    console.warn('[CustomTabsRecord] tab cache write failed', err);
+    console.warn('[TabStow] tab cache write failed', err);
   }
 }
 
@@ -162,7 +162,7 @@ async function removeCachedTab(tabId) {
       const res = await area.get(key);
       if (res && res[key]) meta = res[key];
     } catch (err) {
-      console.warn('[CustomTabsRecord] tab cache lookup failed', err);
+      console.warn('[TabStow] tab cache lookup failed', err);
     }
   }
   tabCache.delete(tabId);
@@ -171,7 +171,7 @@ async function removeCachedTab(tabId) {
       const pending = area.remove(tabCacheKey(tabId));
       if (pending && typeof pending.catch === 'function') pending.catch(() => {});
     } catch (err) {
-      console.warn('[CustomTabsRecord] tab cache remove failed', err);
+      console.warn('[TabStow] tab cache remove failed', err);
     }
   }
   return meta;
@@ -193,7 +193,7 @@ function scheduleSessionRefresh() {
     sessionRefreshTimer = null;
     if (cleanExited || Date.now() < suppressRefreshUntil) return;
     refreshSessionWindows().catch((err) => {
-      console.error('[CustomTabsRecord] session refresh failed', err);
+      console.error('[TabStow] session refresh failed', err);
     });
   }, 800);
 }
@@ -203,7 +203,7 @@ async function handleTabCreated(tab) {
     await ensureTabCacheLoaded();
     cacheTab(tab);
   } catch (err) {
-    console.warn('[CustomTabsRecord] cache tab on create failed', err);
+    console.warn('[TabStow] cache tab on create failed', err);
   }
   scheduleSessionRefresh();
 }
@@ -213,7 +213,7 @@ async function handleTabUpdated(tabId, changeInfo, tab) {
     await ensureTabCacheLoaded();
     if (tab) cacheTab(tab);
   } catch (err) {
-    console.warn('[CustomTabsRecord] cache tab on update failed', err);
+    console.warn('[TabStow] cache tab on update failed', err);
   }
   scheduleSessionRefresh();
 }
@@ -229,14 +229,14 @@ async function handleTabRemoved(tabId, removeInfo) {
   try {
     meta = await removeCachedTab(tabId);
   } catch (err) {
-    console.warn('[CustomTabsRecord] tab cache remove failed', err);
+    console.warn('[TabStow] tab cache remove failed', err);
   }
   if (isWindowClosing) return;
   if (meta && (meta.url || meta.title)) {
     try {
       await addRecentClosed(meta);
     } catch (err) {
-      console.error('[CustomTabsRecord] recent closed add failed', err);
+      console.error('[TabStow] recent closed add failed', err);
     }
   }
   scheduleSessionRefresh();
@@ -251,7 +251,7 @@ async function handleTabReplaced(addedTabId, removedTabId) {
       if (tab) cacheTab(tab);
     }
   } catch (err) {
-    console.warn('[CustomTabsRecord] handle tab replaced failed', err);
+    console.warn('[TabStow] handle tab replaced failed', err);
   }
   scheduleSessionRefresh();
 }
@@ -263,7 +263,7 @@ async function handleWindowCreated() {
     const prev = await readSessionState();
     if (!prev || prev.cleanExit) await markSessionActive();
   } catch (err) {
-    console.error('[CustomTabsRecord] session activate failed', err);
+    console.error('[TabStow] session activate failed', err);
   }
   scheduleSessionRefresh();
 }
@@ -289,7 +289,7 @@ async function handleWindowRemoved() {
   try {
     prev = await readSessionState();
   } catch (err) {
-    console.error('[CustomTabsRecord] read session failed', err);
+    console.error('[TabStow] read session failed', err);
   }
   const now = Date.now();
   if (prev && prev.windows && prev.windows.length) {
@@ -302,7 +302,7 @@ async function handleWindowRemoved() {
         });
         if (result) lastWindowCloseSnapshotAt = now;
       } catch (err) {
-        console.error('[CustomTabsRecord] window close snapshot failed', err);
+        console.error('[TabStow] window close snapshot failed', err);
       }
     }
   }
@@ -315,7 +315,7 @@ async function handleWindowRemoved() {
     try {
       await markCleanExit(now);
     } catch (err) {
-      console.error('[CustomTabsRecord] mark clean exit failed', err);
+      console.error('[TabStow] mark clean exit failed', err);
     }
   } else {
     scheduleSessionRefresh();
@@ -325,7 +325,7 @@ async function handleWindowRemoved() {
 function enqueueWindowRemoved() {
   windowRemoveChain = windowRemoveChain
     .then(handleWindowRemoved)
-    .catch((err) => console.error('[CustomTabsRecord] window removed handler failed', err));
+    .catch((err) => console.error('[TabStow] window removed handler failed', err));
   return windowRemoveChain;
 }
 
@@ -333,7 +333,7 @@ async function handleAutoSnapshotAlarm() {
   try {
     await createAutoSnapshot({ trigger: 'timer' });
   } catch (err) {
-    console.error('[CustomTabsRecord] auto snapshot failed', err);
+    console.error('[TabStow] auto snapshot failed', err);
   }
 }
 
@@ -343,7 +343,7 @@ async function handleHeartbeat() {
     const state = await updateHeartbeat();
     if (state && state.cleanExit) cleanExited = true;
   } catch (err) {
-    console.error('[CustomTabsRecord] session heartbeat failed', err);
+    console.error('[TabStow] session heartbeat failed', err);
   }
 }
 
@@ -355,20 +355,20 @@ async function runStartup() {
   try {
     const result = await detectCrashOnStartup();
     if (result && result.crashed) {
-      console.warn('[CustomTabsRecord] previous session ended abnormally', result.record.id);
+      console.warn('[TabStow] previous session ended abnormally', result.record.id);
     }
   } catch (err) {
-    console.error('[CustomTabsRecord] crash detection failed', err);
+    console.error('[TabStow] crash detection failed', err);
   }
   try {
     await initNewSession();
   } catch (err) {
-    console.error('[CustomTabsRecord] init session failed', err);
+    console.error('[TabStow] init session failed', err);
   }
   try {
     await createAutoSnapshot({ trigger: 'startup' });
   } catch (err) {
-    console.error('[CustomTabsRecord] startup snapshot failed', err);
+    console.error('[TabStow] startup snapshot failed', err);
   }
 }
 
@@ -381,7 +381,7 @@ async function runInstalled() {
     const prev = await readSessionState();
     if (!prev) await initNewSession();
   } catch (err) {
-    console.error('[CustomTabsRecord] session init on install failed', err);
+    console.error('[TabStow] session init on install failed', err);
   }
 }
 
@@ -398,17 +398,17 @@ function notify(id, options) {
         {
           type: 'basic',
           iconUrl: chrome.runtime.getURL(NOTIFICATION_ICON),
-          title: 'CustomTabsRecord',
+          title: 'TabStow',
           ...options,
         },
         () => {
           const err = chrome.runtime && chrome.runtime.lastError;
-          if (err) console.warn('[CustomTabsRecord] notification failed', err.message || err);
+          if (err) console.warn('[TabStow] notification failed', err.message || err);
           resolve();
         },
       );
     } catch (err) {
-      console.warn('[CustomTabsRecord] notification failed', err);
+      console.warn('[TabStow] notification failed', err);
       resolve();
     }
   });
@@ -457,7 +457,7 @@ async function handleSaveAndClose() {
     try {
       result = await saveWindowById(windowId, { closeAfterSave: true });
     } catch (err) {
-      console.error('[CustomTabsRecord] shortcut save failed', err);
+      console.error('[TabStow] shortcut save failed', err);
       await notify(`shortcut-error-${Date.now()}`, {
         message: `保存失败：${err.message}，未关闭任何标签`,
       });
@@ -474,7 +474,7 @@ async function handleSaveAndClose() {
       });
       canUndo = true;
     } catch (err) {
-      console.error('[CustomTabsRecord] save pending undo failed', err);
+      console.error('[TabStow] save pending undo failed', err);
     }
 
     const closed = closedTabs.length;
@@ -494,7 +494,7 @@ async function handleUndoNotification(recordId) {
   try {
     pending = await kvGet(key, null);
   } catch (err) {
-    console.error('[CustomTabsRecord] read pending undo failed', err);
+    console.error('[TabStow] read pending undo failed', err);
   }
   if (!pending || pending.recordId !== recordId) {
     await notify(`undo-error-${Date.now()}`, {
@@ -509,7 +509,7 @@ async function handleUndoNotification(recordId) {
     try {
       await del('kv', key);
     } catch (err) {
-      console.error('[CustomTabsRecord] clear pending undo failed', err);
+      console.error('[TabStow] clear pending undo failed', err);
     }
     clearNotification(recordId);
 
@@ -523,7 +523,7 @@ async function handleUndoNotification(recordId) {
     }
     await notify(`undo-result-${Date.now()}`, { message });
   } catch (err) {
-    console.error('[CustomTabsRecord] undo failed', err);
+    console.error('[TabStow] undo failed', err);
     await notify(`undo-error-${Date.now()}`, { message: `撤销失败：${err.message}` });
   }
 }

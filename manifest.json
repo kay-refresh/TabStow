@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "CustomTabsRecord",
+  "name": "TabStow",
   "version": "1.0.0",
   "description": "一键保存、分组、恢复和备份浏览器标签页（纯本地）",
   "permissions": [
@@ -19,7 +19,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "CustomTabsRecord",
+    "default_title": "TabStow",
     "default_popup": "popup.html"
   },
   "options_ui": {

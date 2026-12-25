@@ -76,7 +76,7 @@ async function refresh() {
     state.rules = sortRules(rules);
     state.error = null;
   } catch (err) {
-    console.error('[CustomTabsRecord] read rules failed', err);
+    console.error('[TabStow] read rules failed', err);
     state.error = err;
   }
   state.loading = false;
@@ -523,7 +523,7 @@ async function submitForm() {
     state.draft = { match: 'domain', pattern: '', groupName: '' };
     await refresh();
   } catch (e) {
-    console.error('[CustomTabsRecord] save rule failed', e);
+    console.error('[TabStow] save rule failed', e);
     showToast({ message: `保存规则失败：${e.message}`, type: 'error', duration: 6000 });
   } finally {
     busy = false;
@@ -542,7 +542,7 @@ async function toggleRule(ruleId, checked) {
     await put('rules', rule);
   } catch (err) {
     rule.enabled = prev;
-    console.error('[CustomTabsRecord] toggle rule failed', err);
+    console.error('[TabStow] toggle rule failed', err);
     showToast({ message: `更新规则失败：${err.message}`, type: 'error', duration: 5000 });
   } finally {
     busy = false;
@@ -571,7 +571,7 @@ async function deleteRule(ruleId) {
       },
     });
   } catch (err) {
-    console.error('[CustomTabsRecord] delete rule failed', err);
+    console.error('[TabStow] delete rule failed', err);
     showToast({ message: `删除规则失败：${err.message}`, type: 'error', duration: 6000 });
     await refresh();
   } finally {
@@ -592,7 +592,7 @@ async function moveRule(ruleId, dir) {
     await persistOrder(next);
     state.rules = next;
   } catch (err) {
-    console.error('[CustomTabsRecord] reorder rules failed', err);
+    console.error('[TabStow] reorder rules failed', err);
     showToast({ message: `调整顺序失败：${err.message}`, type: 'error', duration: 6000 });
     await refresh();
   } finally {
@@ -617,7 +617,7 @@ async function reorderRule(draggedId, targetId, after) {
     await persistOrder(next);
     state.rules = next;
   } catch (err) {
-    console.error('[CustomTabsRecord] drag reorder rules failed', err);
+    console.error('[TabStow] drag reorder rules failed', err);
     showToast({ message: `调整顺序失败：${err.message}`, type: 'error', duration: 6000 });
     await refresh();
   } finally {

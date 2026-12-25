@@ -1,7 +1,7 @@
 # TabStow
 
 > 纯本地 Chrome 标签页收纳、归档与恢复扩展。  
-> 仓库名：`TabStow`；当前扩展内部名称仍为 `CustomTabsRecord`，版本 `1.0.0`。
+> 当前版本：`1.0.0`。
 
 TabStow 用于把当前窗口、选中标签或全部窗口保存成可搜索、可恢复的本地记录。数据只保存在浏览器本机，不依赖账号或后端；AI 增强为可选 BYOK 功能，默认关闭。
 
@@ -88,6 +88,7 @@ AI 默认关闭。在“设置 → AI 增强”中填写：
 - 主数据存储：IndexedDB，数据库名 `custom-tabs-record`。
 - 纯本地运行：不引入后端，不自动上传任何数据。
 - 备份 JSON 包含 `records`、`rules`、`settings`、`trash`、`recentClosed`，不包含 `aiApiKey`。
+- 新备份写入 `app: "TabStow"`，同时兼容导入旧版 `app: "CustomTabsRecord"` 备份。
 - 导出 HTML / Markdown 仅包含记录内容；如果记录有 AI 摘要，会一并导出。
 - 自动快照、崩溃恢复、最近关闭留档等数据同样保存在本机。
 

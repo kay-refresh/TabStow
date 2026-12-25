@@ -113,7 +113,7 @@ async function refresh() {
     state.error = null;
     pruneState();
   } catch (err) {
-    console.error('[CustomTabsRecord] read tabs failed', err);
+    console.error('[TabStow] read tabs failed', err);
     state.error = err;
   }
   state.loading = false;
@@ -570,7 +570,7 @@ async function executeSave({ picked, name, closeAfterSave }) {
     state.selected.clear();
     await refresh();
   } catch (err) {
-    console.error('[CustomTabsRecord] save failed', err);
+    console.error('[TabStow] save failed', err);
     showToast({ message: `保存失败：${err.message}，未关闭任何标签`, type: 'error', duration: 8000 });
   } finally {
     saving = false;
@@ -642,7 +642,7 @@ async function closeTab(tabId) {
   try {
     await chrome.tabs.remove(tabId);
   } catch (err) {
-    console.error('[CustomTabsRecord] close tab failed', err);
+    console.error('[TabStow] close tab failed', err);
     showToast({ message: `关闭标签失败：${err.message}`, type: 'error', duration: 4000 });
   }
 }

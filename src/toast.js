@@ -41,7 +41,7 @@ export function showToast({ message, type = 'info', actionLabel = '', onAction =
               try {
                 await onAction?.();
               } catch (err) {
-                console.error('[CustomTabsRecord] toast action failed', err);
+                console.error('[TabStow] toast action failed', err);
                 showToast({ message: `操作失败：${err.message}`, type: 'error', duration: 6000 });
               }
             },
