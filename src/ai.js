@@ -1,6 +1,10 @@
 import { getSettings, kvGet, get, put } from './db.js';
 
-export const AI_TIMEOUT_MS = 15000;
+export const AI_CONNECT_TIMEOUT_MS = 15000;
+export const AI_NAMING_TIMEOUT_MS = 60000;
+const MAX_TABS_PER_GROUP = 50;
+const MAX_TITLE_CHARS = 100;
+const MAX_URL_CHARS = 300;
 
 export function isValidAiBaseUrl(raw) {
   const text = String(raw || '').trim();
@@ -95,14 +99,19 @@ function extractContent(data) {
   throw new Error('AI 未返回内容');
 }
 
-export async function callAiChat({ config, messages }) {
+export async function callAiChat({
+  config,
+  messages,
+  timeoutMs = AI_CONNECT_TIMEOUT_MS,
+  timeoutMessage = '',
+}) {
   const issue = getAiConfigIssue(config, { requireEnabled: false });
   if (issue) throw new Error(issue);
   const allowed = await hasAiHostPermission(config.baseUrl);
   if (!allowed) throw new Error('未授予该域名的访问权限');
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     let res;
     try {
@@ -120,7 +129,9 @@ export async function callAiChat({ config, messages }) {
         signal: controller.signal,
       });
     } catch (err) {
-      if (err && err.name === 'AbortError') throw new Error('AI 请求超时');
+      if (err && err.name === 'AbortError') {
+        throw new Error(timeoutMessage || `AI 请求超时（${Math.round(timeoutMs / 1000)} 秒）`);
+      }
       throw new Error(`AI 请求失败：${sanitizeAiError(err, config.apiKey)}`);
     }
     if (!res || !res.ok) {
@@ -163,16 +174,28 @@ function parseAiJson(content) {
   throw new Error('AI 返回内容无法解析');
 }
 
+function sampleTabs(tabs, max) {
+  if (tabs.length <= max) return tabs;
+  const out = [];
+  const step = tabs.length / max;
+  for (let i = 0; i < max; i += 1) out.push(tabs[Math.floor(i * step)]);
+  return out;
+}
+
 function buildNamingMessages(windows) {
   const refs = [];
   const payloadWindows = [];
   (windows || []).forEach((win, wi) => {
     const groups = [];
     (win && Array.isArray(win.groups) ? win.groups : []).forEach((group, gi) => {
-      const tabs = (group && Array.isArray(group.tabs) ? group.tabs : [])
+      const allTabs = (group && Array.isArray(group.tabs) ? group.tabs : [])
         .filter((t) => t && (t.url || t.title))
-        .map((t) => ({ title: t.title || t.url || '', url: t.url || '' }));
-      if (!tabs.length) return;
+        .map((t) => ({
+          title: String(t.title || t.url || '').trim().slice(0, MAX_TITLE_CHARS),
+          url: String(t.url || '').trim().slice(0, MAX_URL_CHARS),
+        }));
+      if (!allTabs.length) return;
+      const tabs = sampleTabs(allTabs, MAX_TABS_PER_GROUP);
       const native = group.source === 'native';
       refs.push({
         windowIndex: wi,
@@ -210,7 +233,12 @@ export async function suggestGroupNames(windows, configOverride) {
   const { refs, messages } = buildNamingMessages(windows);
   if (!refs.length) return { summary: '', suggestions: [] };
 
-  const content = await callAiChat({ config, messages });
+  const content = await callAiChat({
+    config,
+    messages,
+    timeoutMs: AI_NAMING_TIMEOUT_MS,
+    timeoutMessage: `命名/摘要请求超时（${AI_NAMING_TIMEOUT_MS / 1000} 秒），请检查模型速度或减少当前窗口标签页`,
+  });
   const parsed = parseAiJson(content);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('AI 返回内容无法解析');
@@ -285,6 +313,56 @@ export function recordHasTabs(record) {
   return false;
 }
 
+function findSelectionGroup(record, item) {
+  if (!record || !item) return null;
+  if (item.groupId) {
+    for (const win of record.windows || []) {
+      for (const group of win.groups || []) {
+        if (group && group.id === item.groupId) return group;
+      }
+    }
+    return null;
+  }
+  const wi = Number(item.windowIndex);
+  const gi = Number(item.groupIndex);
+  const win = Number.isInteger(wi) ? (record.windows || [])[wi] : null;
+  const group = win && Array.isArray(win.groups) && Number.isInteger(gi) ? win.groups[gi] : null;
+  if (!group) return null;
+  if (item.originalName && group.name !== item.originalName) return null;
+  return group;
+}
+
+export async function applyAiSelectionToRecord(recordId, selection) {
+  const record = await get('records', recordId);
+  if (!record) return { updated: false, missing: true, renamed: 0, summaryUpdated: false };
+  let renamed = 0;
+  let summaryUpdated = false;
+  const groups = selection && Array.isArray(selection.groups) ? selection.groups : [];
+  for (const item of groups) {
+    if (!item) continue;
+    const group = findSelectionGroup(record, item);
+    if (!group || group.source === 'native') continue;
+    const name = typeof item.suggestedName === 'string' ? item.suggestedName.trim().slice(0, 40) : '';
+    if (!name || name === group.name) continue;
+    group.name = name;
+    renamed += 1;
+  }
+  if (selection && selection.applySummary) {
+    const summary = typeof selection.summary === 'string' ? selection.summary.trim().slice(0, 240) : '';
+    if (summary && summary !== record.summary) {
+      record.summary = summary;
+      summaryUpdated = true;
+    }
+  }
+  const changed = renamed > 0 || summaryUpdated;
+  if (!changed) {
+    return { updated: false, missing: false, renamed: 0, summaryUpdated: false, record };
+  }
+  record.updatedAt = Date.now();
+  await put('records', record);
+  return { updated: true, missing: false, renamed, summaryUpdated, record };
+}
+
 export async function enrichRecordWithAI(recordId) {
   let config = null;
   try {
@@ -325,6 +403,8 @@ export async function testAiConnection(configOverride) {
       { role: 'system', content: '你是一个连接测试助手。' },
       { role: 'user', content: '请只回复 OK' },
     ],
+    timeoutMs: AI_CONNECT_TIMEOUT_MS,
+    timeoutMessage: `连接测试超时（${AI_CONNECT_TIMEOUT_MS / 1000} 秒）`,
   });
   return { sample: String(content || '').trim().slice(0, 80) };
 }

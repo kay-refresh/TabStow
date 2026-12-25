@@ -1,8 +1,17 @@
 import { h, mount } from './dom.js';
-import { getAll, put, del } from './db.js';
+import { getAll, get, put, del } from './db.js';
 import { showToast } from './toast.js';
 import { openRecordInNewWindows, openRecordInCurrentWindow, openRecordTab } from './restore.js';
 import { exportRecords } from './export.js';
+import {
+  applyAiSelectionToRecord,
+  getAiConfig,
+  getAiConfigIssue,
+  hasAiHostPermission,
+  recordHasTabs,
+  sanitizeAiError,
+  suggestGroupNames,
+} from './ai.js';
 
 const PAGE_SIZE = 50;
 
@@ -18,6 +27,7 @@ const state = {
   draftingName: '',
   moveTabId: null,
   targetId: null,
+  ai: null,
 };
 
 let container = null;
@@ -32,6 +42,7 @@ let composing = false;
 let pendingFocusId = '';
 let scrollTargetId = '';
 let targetTimer = null;
+let aiRun = 0;
 
 function parseFocusRecordId() {
   const raw = location.hash.replace(/^#/, '');
@@ -161,6 +172,10 @@ async function refresh() {
     state.error = null;
     for (const id of [...state.expanded]) {
       if (!records.some((r) => r.id === id)) state.expanded.delete(id);
+    }
+    if (state.ai && !records.some((r) => r.id === state.ai.recordId)) {
+      state.ai = null;
+      aiRun += 1;
     }
     if (pendingFocusId) {
       const focusId = pendingFocusId;
@@ -319,18 +334,195 @@ function renderRecordTab(record, group, tab) {
   );
 }
 
+function aiGroupKey(item) {
+  return `${item.windowIndex}:${item.groupIndex}`;
+}
+
+function renderAiPanel(record) {
+  const ai = state.ai;
+  if (!ai || ai.recordId !== record.id) return null;
+  const panel = h('div', { class: 'record-ai', dataset: { aiPanel: record.id } });
+  if (ai.loading) {
+    panel.append(
+      h(
+        'div',
+        { class: 'record-ai__head' },
+        h('strong', {}, 'AI 重新命名/摘要'),
+        h('span', { class: 'record-ai__hint' }, '正在请求 AI 建议…'),
+      ),
+      h(
+        'div',
+        { class: 'record-ai__actions' },
+        h('button', { class: 'btn', type: 'button', dataset: { act: 'ai-cancel' } }, '取消'),
+      ),
+    );
+    return panel;
+  }
+  if (ai.error) {
+    panel.append(
+      h('div', { class: 'record-ai__head' }, h('strong', {}, 'AI 重新命名/摘要')),
+      h('p', { class: 'record-ai__error', role: 'alert' }, ai.error),
+      h(
+        'div',
+        { class: 'record-ai__actions' },
+        h(
+          'button',
+          { class: 'btn', type: 'button', dataset: { act: 'ai-preview', recordId: record.id }, disabled: ai.applying },
+          '重试',
+        ),
+        h(
+          'button',
+          { class: 'btn', type: 'button', dataset: { act: 'ai-cancel' }, disabled: ai.applying },
+          '取消',
+        ),
+      ),
+    );
+    return panel;
+  }
+
+  const items = ai.items || [];
+  const currentSummary =
+    typeof ai.currentSummary === 'string'
+      ? ai.currentSummary
+      : typeof record.summary === 'string'
+        ? record.summary.trim()
+        : '';
+  const summaryDiffers = !!ai.summary && ai.summary !== currentSummary;
+  const selectedGroups = items.filter((item) => item.selected).length;
+  const selectedCount = selectedGroups + (summaryDiffers && ai.summarySelected ? 1 : 0);
+  const allSelected = items.length > 0 && selectedGroups === items.length;
+
+  panel.append(
+    h(
+      'div',
+      { class: 'record-ai__head' },
+      h('strong', {}, 'AI 重新命名/摘要'),
+      h('span', { class: 'record-ai__hint' }, '确认前不会修改记录'),
+    ),
+  );
+
+  if (ai.summary) {
+    panel.append(
+      h(
+        'div',
+        { class: 'record-ai__summary' },
+        h('span', { class: 'record-ai__summary-label' }, '摘要建议'),
+        currentSummary ? h('span', { class: 'record-ai__summary-old' }, `当前：${currentSummary}`) : null,
+        h('span', { class: 'record-ai__summary-new' }, `建议：${ai.summary}`),
+        summaryDiffers
+          ? h(
+              'label',
+              { class: 'record-ai__summary-toggle' },
+              h('input', {
+                type: 'checkbox',
+                checked: !!ai.summarySelected,
+                disabled: ai.applying,
+                dataset: { act: 'ai-toggle-summary' },
+              }),
+              '替换摘要',
+            )
+          : h('span', { class: 'record-ai__hint' }, '与现有摘要一致'),
+      ),
+    );
+  }
+
+  if (items.length) {
+    panel.append(
+      h(
+        'div',
+        { class: 'record-ai__groups' },
+        h(
+          'div',
+          { class: 'record-ai__groups-head' },
+          h('span', { class: 'record-ai__title' }, `分组命名建议（${items.length}）`),
+          h(
+            'label',
+            { class: 'record-ai__select-all' },
+            h('input', {
+              type: 'checkbox',
+              checked: allSelected,
+              disabled: ai.applying,
+              dataset: { act: 'ai-toggle-all' },
+            }),
+            '全选分组',
+          ),
+        ),
+        h(
+          'ul',
+          { class: 'record-ai__list' },
+          items.map((item) => {
+            const winTitle = (record.windows || [])[item.windowIndex]?.title || `窗口 ${item.windowIndex + 1}`;
+            return h(
+              'li',
+              { class: 'record-ai__item' },
+              h(
+                'label',
+                { class: 'record-ai__item-label' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: !!item.selected,
+                  disabled: ai.applying,
+                  dataset: { act: 'ai-toggle-group', groupKey: aiGroupKey(item) },
+                }),
+                h('span', { class: 'record-ai__group-path' }, `${winTitle} / ${item.originalName}`),
+                h('span', { class: 'record-ai__arrow' }, '→'),
+                h('span', { class: 'record-ai__new-name' }, item.suggestedName),
+              ),
+            );
+          }),
+        ),
+      ),
+    );
+  }
+
+  if (!items.length && !summaryDiffers) {
+    panel.append(
+      h(
+        'p',
+        { class: 'record-ai__hint' },
+        ai.summary ? 'AI 未返回可替换的分组命名建议。' : 'AI 未返回可替换的命名或摘要建议。',
+      ),
+    );
+  }
+
+  panel.append(
+    h(
+      'div',
+      { class: 'record-ai__actions' },
+      h(
+        'button',
+        {
+          class: 'btn btn--primary',
+          type: 'button',
+          dataset: { act: 'ai-confirm', recordId: record.id },
+          disabled: ai.applying || selectedCount === 0,
+        },
+        ai.applying ? '正在替换…' : '确认替换',
+      ),
+      h(
+        'button',
+        { class: 'btn', type: 'button', dataset: { act: 'ai-cancel' }, disabled: ai.applying },
+        '取消',
+      ),
+    ),
+  );
+  return panel;
+}
+
 function renderExpanded(record) {
   const summary = typeof record.summary === 'string' ? record.summary.trim() : '';
   const summaryEl = summary
     ? h('p', { class: 'record-card__summary record-card__summary--detail', title: summary }, summary)
     : null;
+  const aiPanel = renderAiPanel(record);
   if (!record.windows || !record.windows.length) {
-    return h('div', { class: 'record-card__body' }, summaryEl, h('p', { class: 'empty' }, '该记录没有标签页。'));
+    return h('div', { class: 'record-card__body' }, summaryEl, aiPanel, h('p', { class: 'empty' }, '该记录没有标签页。'));
   }
   return h(
     'div',
     { class: 'record-card__body' },
     summaryEl,
+    aiPanel,
     record.windows.map((win) =>
       h(
         'div',
@@ -465,6 +657,20 @@ function renderRecord(record) {
           },
           '导出 Markdown',
         ),
+        recordHasTabs(record)
+          ? h(
+              'button',
+              {
+                class: 'link-btn',
+                type: 'button',
+                dataset: { act: 'ai-preview', recordId: record.id },
+                disabled: !!(state.ai && (state.ai.loading || state.ai.applying)),
+              },
+              state.ai && state.ai.recordId === record.id && (state.ai.loading || state.ai.applying)
+                ? 'AI 处理中…'
+                : 'AI 重新命名/摘要',
+            )
+          : null,
         !editing
           ? h(
               'button',
@@ -748,6 +954,10 @@ async function doDeleteRecord(recordId) {
       state.editingId = null;
       state.draftingName = '';
     }
+    if (state.ai && state.ai.recordId === recordId) {
+      state.ai = null;
+      aiRun += 1;
+    }
     state.records = state.records.filter((r) => r.id !== recordId);
     showToast({ message: '记录已移入回收站', type: 'success', duration: 3500 });
     if (active) render();
@@ -902,6 +1112,160 @@ async function doExport(records, format, { scope, recordName }) {
   }
 }
 
+async function doAiPreview(recordId) {
+  if (state.ai && state.ai.applying) return;
+  const run = ++aiRun;
+  state.expanded.add(recordId);
+  state.moveTabId = null;
+  state.ai = {
+    recordId,
+    loading: true,
+    applying: false,
+    error: '',
+    summary: '',
+    currentSummary: '',
+    summarySelected: false,
+    items: [],
+  };
+  render();
+  let config = null;
+  try {
+    const record = await get('records', recordId);
+    if (run !== aiRun || !active) return;
+    if (!record) {
+      state.ai = { ...state.ai, loading: false, error: '记录已不存在。' };
+      render();
+      return;
+    }
+    if (!recordHasTabs(record)) {
+      state.ai = { ...state.ai, loading: false, error: '该记录没有标签页，无法生成命名与摘要建议。' };
+      render();
+      return;
+    }
+    config = await getAiConfig();
+    if (run !== aiRun || !active) return;
+    const issue = getAiConfigIssue(config);
+    if (issue) {
+      state.ai = {
+        ...state.ai,
+        loading: false,
+        error: `无法使用 AI：${issue}。请先在「设置 → AI 增强」启用并保存配置。`,
+      };
+      render();
+      return;
+    }
+    if (!(await hasAiHostPermission(config.baseUrl))) {
+      if (run !== aiRun || !active) return;
+      state.ai = {
+        ...state.ai,
+        loading: false,
+        error: '未授予该域名的访问权限，请到「设置 → AI 增强」重新保存 AI 设置并授权。',
+      };
+      render();
+      return;
+    }
+    if (run !== aiRun || !active) return;
+    const result = await suggestGroupNames(record.windows, config);
+    if (run !== aiRun || !active) return;
+    const items = (result.suggestions || [])
+      .map((item) => ({
+        windowIndex: item.windowIndex,
+        groupIndex: item.groupIndex,
+        groupId: item.groupId || '',
+        originalName: item.originalName || '',
+        suggestedName: typeof item.suggestedName === 'string' ? item.suggestedName.trim().slice(0, 40) : '',
+      }))
+      .filter((item) => item.suggestedName && item.suggestedName !== item.originalName)
+      .map((item) => ({ ...item, selected: true }));
+    const summary = typeof result.summary === 'string' ? result.summary.trim().slice(0, 240) : '';
+    const currentSummary = typeof record.summary === 'string' ? record.summary.trim() : '';
+    state.ai = {
+      recordId,
+      loading: false,
+      applying: false,
+      error: '',
+      summary,
+      currentSummary,
+      summarySelected: !!summary && summary !== currentSummary,
+      items,
+    };
+    render();
+  } catch (err) {
+    if (run !== aiRun || !active) return;
+    state.ai = {
+      ...state.ai,
+      loading: false,
+      applying: false,
+      error: sanitizeAiError(err, config && config.apiKey),
+    };
+    render();
+  }
+}
+
+function cancelAiPreview() {
+  if (state.ai && state.ai.applying) return;
+  aiRun += 1;
+  state.ai = null;
+  render();
+}
+
+async function doApplyAi(recordId) {
+  const ai = state.ai;
+  if (!ai || ai.recordId !== recordId || ai.loading || ai.applying) return;
+  const groups = (ai.items || [])
+    .filter((item) => item.selected)
+    .map((item) => ({
+      windowIndex: item.windowIndex,
+      groupIndex: item.groupIndex,
+      groupId: item.groupId,
+      originalName: item.originalName,
+      suggestedName: item.suggestedName,
+    }));
+  const currentSummary = typeof ai.currentSummary === 'string' ? ai.currentSummary : '';
+  const applySummary = !!ai.summarySelected && !!ai.summary && ai.summary !== currentSummary;
+  if (!groups.length && !applySummary) return;
+  const run = aiRun;
+  ai.applying = true;
+  ai.error = '';
+  render();
+  try {
+    const result = await applyAiSelectionToRecord(recordId, {
+      groups,
+      summary: ai.summary,
+      applySummary,
+    });
+    if (run !== aiRun || !active) return;
+    if (result.missing) {
+      state.ai = null;
+      showToast({ message: '记录已不存在', type: 'error', duration: 4000 });
+      render();
+      refresh();
+      return;
+    }
+    if (!result.updated) {
+      ai.applying = false;
+      ai.error = '没有可替换的变化，请重试或重新生成预览。';
+      render();
+      return;
+    }
+    if (result.record) {
+      const idx = state.records.findIndex((r) => r.id === recordId);
+      if (idx !== -1) state.records[idx] = result.record;
+    }
+    state.ai = null;
+    const parts = [];
+    if (result.renamed) parts.push(`${result.renamed} 个分组名`);
+    if (result.summaryUpdated) parts.push('摘要');
+    showToast({ message: `已替换${parts.join('和')}`, type: 'success', duration: 3500 });
+    render();
+  } catch (err) {
+    if (run !== aiRun || !active) return;
+    ai.applying = false;
+    showToast({ message: `替换失败：${err.message || err}`, type: 'error', duration: 6000 });
+    render();
+  }
+}
+
 function onClick(e) {
   const btn = e.target.closest('[data-act]');
   if (!btn || !container.contains(btn)) return;
@@ -933,6 +1297,36 @@ function onClick(e) {
       break;
     case 'delete-record':
       doDeleteRecord(recordId);
+      break;
+    case 'ai-preview':
+      doAiPreview(recordId);
+      break;
+    case 'ai-cancel':
+      cancelAiPreview();
+      break;
+    case 'ai-toggle-group': {
+      if (!state.ai || state.ai.applying) break;
+      const key = btn.dataset.groupKey;
+      const item = (state.ai.items || []).find((it) => aiGroupKey(it) === key);
+      if (!item) break;
+      item.selected = !!btn.checked;
+      render();
+      break;
+    }
+    case 'ai-toggle-all': {
+      if (!state.ai || state.ai.applying) break;
+      const checked = !!btn.checked;
+      for (const item of state.ai.items || []) item.selected = checked;
+      render();
+      break;
+    }
+    case 'ai-toggle-summary':
+      if (!state.ai || state.ai.applying) break;
+      state.ai.summarySelected = !!btn.checked;
+      render();
+      break;
+    case 'ai-confirm':
+      doApplyAi(recordId);
       break;
     case 'restore-all':
       doRestore(recordId, 'all');
@@ -1032,4 +1426,6 @@ export function detachRecordsView() {
   state.targetId = null;
   pendingFocusId = '';
   scrollTargetId = '';
+  state.ai = null;
+  aiRun += 1;
 }

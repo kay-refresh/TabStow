@@ -1892,8 +1892,148 @@
   overflow-wrap: anywhere;
 }
 
+.record-ai {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--paper-alt);
+  min-width: 0;
+}
+
+.record-ai__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-small);
+  min-width: 0;
+}
+
+.record-ai__hint {
+  color: var(--ink-muted);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+
+.record-ai__error {
+  margin: 0;
+  color: var(--accent);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+
+.record-ai__summary {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--ink);
+  background: var(--paper);
+  font-size: var(--fs-small);
+  min-width: 0;
+}
+
+.record-ai__summary-label,
+.record-ai__title {
+  font-size: var(--fs-meta);
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.record-ai__summary-old {
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.record-ai__summary-new {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.record-ai__summary-toggle,
+.record-ai__select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-meta);
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.record-ai__groups {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.record-ai__groups-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.record-ai__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+.record-ai__item {
+  min-width: 0;
+}
+
+.record-ai__item-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-small);
+  cursor: pointer;
+}
+
+.record-ai__item-label input,
+.record-ai__select-all input,
+.record-ai__summary-toggle input {
+  flex: none;
+}
+
+.record-ai__group-path {
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.record-ai__arrow {
+  color: var(--ink-muted);
+}
+
+.record-ai__new-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.record-ai__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.record-ai__actions .btn {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: var(--fs-small);
+}
+
 @media (max-width: 640px) {
   .ai-actions .btn {
+    flex: 1 1 auto;
+  }
+
+  .record-ai__actions .btn {
     flex: 1 1 auto;
   }
 }
