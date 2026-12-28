@@ -111,6 +111,7 @@ h1 { margin: 8px 0 6px; font-size: 28px; line-height: 1.25; font-weight: 700; ov
 .plain-title { color: #111111; }
 .tag { display: inline-block; margin-left: 6px; padding: 0 4px; border: 1px solid #111111; font-size: 11px; line-height: 16px; vertical-align: 1px; }
 .url { display: block; margin-top: 1px; font-size: 12px; color: #6b6b6b; }
+.tab-desc { display: block; margin-top: 1px; font-size: 12px; color: #333333; }
 .empty { margin: 12px 0 0; font-size: 13px; color: #6b6b6b; }
 .page-foot { margin-top: 40px; padding-top: 12px; border-top: 1px solid #e5e5e5; font-size: 12px; color: #6b6b6b; }
 @media print { .wrap { max-width: none; padding: 0; } a { color: #000000; } .tabs a:hover { color: #000000; } }
@@ -124,11 +125,13 @@ function renderTabsHtml(group) {
       const title = tab.title || tab.url || '（无标题）';
       const href = safeHref(tab.url);
       const pin = tab.pinned ? '<span class="tag">置顶</span>' : '';
+      const desc = typeof tab.description === 'string' ? tab.description.trim() : '';
+      const descLine = desc ? `<span class="tab-desc">${esc(desc)}</span>` : '';
       const urlLine = tab.url ? `<span class="url">${esc(tab.url)}</span>` : '';
       if (href) {
-        return `<li><a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(title)}</a>${pin}${urlLine}</li>`;
+        return `<li><a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(title)}</a>${pin}${descLine}${urlLine}</li>`;
       }
-      return `<li><span class="plain-title">${esc(title)}</span>${pin}${urlLine}</li>`;
+      return `<li><span class="plain-title">${esc(title)}</span>${pin}${descLine}${urlLine}</li>`;
     })
     .join('\n');
   return `<ul class="tabs">\n${items}\n</ul>`;
@@ -240,10 +243,12 @@ function mdUrl(href) {
 function mdTabLine(tab) {
   const title = tab.title || tab.url || '（无标题）';
   const pin = tab.pinned ? ' · 置顶' : '';
+  const desc = typeof tab.description === 'string' ? tab.description.trim() : '';
+  const descPart = desc ? ` · 描述：${mdEscape(desc)}` : '';
   const href = safeHref(tab.url);
-  if (href) return `- [${mdEscape(title)}](${mdUrl(href)})${pin}`;
-  if (tab.url) return `- ${mdEscape(title)}（${mdEscape(tab.url)}）${pin}`;
-  return `- ${mdEscape(title)}${pin}`;
+  if (href) return `- [${mdEscape(title)}](${mdUrl(href)})${pin}${descPart}`;
+  if (tab.url) return `- ${mdEscape(title)}（${mdEscape(tab.url)}）${pin}${descPart}`;
+  return `- ${mdEscape(title)}${pin}${descPart}`;
 }
 
 function recordSummaryMd(record) {

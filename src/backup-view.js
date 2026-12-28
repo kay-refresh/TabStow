@@ -82,7 +82,7 @@ function render() {
   const head = h(
     'header',
     { class: 'section-head' },
-    h('p', { class: 'section__kicker' }, '05 / 备份与恢复'),
+    h('p', { class: 'section__kicker' }, '06 / 备份与恢复'),
     h('h2', { class: 'section__title' }, '备份与恢复'),
     h(
       'p',

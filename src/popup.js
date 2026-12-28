@@ -88,13 +88,14 @@ async function loadRecent() {
       recentList,
       recent.map((record) => {
         const { windows, tabs } = recordStats(record);
+        const isManual = record.kind === 'manual' || !record.kind;
         return h(
           'button',
           {
             class: 'popup__record',
             type: 'button',
             title: record.name || '未命名记录',
-            onClick: () => openApp(`#records?record=${encodeURIComponent(record.id)}`),
+            onClick: () => openApp(`#${isManual ? 'manual' : 'records'}?record=${encodeURIComponent(record.id)}`),
           },
           h('span', { class: 'popup__record-name' }, record.name || '未命名记录'),
           h(

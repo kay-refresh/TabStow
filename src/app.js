@@ -23,10 +23,10 @@ const ROUTES = [
     placeholder: '窗口 → 原生分组 → 未分组的实时列表、保存 / 保存并关闭 / 保存全部窗口、撤销 toast。',
   },
   {
-    id: 'records',
+    id: 'manual',
     no: '02',
-    title: '已保存记录',
-    desc: '按时间浏览已保存的标签记录，支持搜索、按组筛选、重命名与恢复。',
+    title: '我的保存',
+    desc: '按时间浏览你主动保存的标签记录，支持搜索、按组筛选、重命名与恢复。',
     next: 'M3',
     placeholder: '记录列表（默认折叠、每页 50 条）、标题/URL 搜索、恢复三模式、重命名与删除进回收站。',
   },
@@ -39,8 +39,16 @@ const ROUTES = [
     placeholder: '规则列表、新增 / 编辑 / 启用停用 / 删除 / 排序；原生组名优先于规则。',
   },
   {
-    id: 'trash',
+    id: 'records',
     no: '04',
+    title: '自动快照',
+    desc: '查看自动快照、崩溃恢复与导入等系统记录，可管理保留策略并清空自动快照。',
+    next: 'M8',
+    placeholder: '自动快照列表、保留策略与清理入口。',
+  },
+  {
+    id: 'trash',
+    no: '05',
     title: '回收站',
     desc: '存放被删除的记录与单个标签页，可恢复或彻底清空。',
     next: 'M7',
@@ -48,7 +56,7 @@ const ROUTES = [
   },
   {
     id: 'backup',
-    no: '05',
+    no: '06',
     title: '备份与恢复',
     desc: '把全部本地数据手动备份到自选文件夹，或从备份文件恢复。',
     next: 'M5',
@@ -56,7 +64,7 @@ const ROUTES = [
   },
   {
     id: 'settings',
-    no: '06',
+    no: '07',
     title: '设置',
     desc: '自动快照、最近关闭、保护置顶、备份提醒与回收站保留天数。',
     next: 'M8',
@@ -249,8 +257,13 @@ function renderRoute() {
     return;
   }
 
+  if (route.id === 'manual') {
+    attachRecordsView(view, { mode: 'manual' });
+    return;
+  }
+
   if (route.id === 'records') {
-    attachRecordsView(view);
+    attachRecordsView(view, { mode: 'snapshots' });
     return;
   }
 

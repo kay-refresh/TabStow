@@ -48,13 +48,16 @@ function groupSourceFor(name) {
 }
 
 function cleanTab(tab) {
-  return {
+  const clean = {
     id: uid(),
     title: tab.title || tab.url || '未命名',
     url: tab.url || '',
     favIconUrl: tab.favIconUrl || '',
     pinned: !!tab.pinned,
   };
+  const description = typeof tab.description === 'string' ? tab.description.trim() : '';
+  if (description) clean.description = description;
+  return clean;
 }
 
 function findGroup(record, windowTitle, groupName) {

@@ -212,6 +212,15 @@ export async function trimAutoSnapshots(keep) {
   return remove.length;
 }
 
+export async function clearAutoSnapshots() {
+  const records = await getAll('records');
+  const autos = records.filter((r) => r && r.kind === 'auto');
+  for (const r of autos) {
+    await del('records', r.id);
+  }
+  return autos.length;
+}
+
 export async function syncAutoSnapshotAlarm(settings) {
   const cfg = getAutoSnapshotConfig(settings || (await getSettings()));
   if (!chrome.alarms) return cfg;

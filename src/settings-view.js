@@ -427,7 +427,7 @@ function render() {
   const head = h(
     'header',
     { class: 'section-head' },
-    h('p', { class: 'section__kicker' }, '06 / 设置'),
+    h('p', { class: 'section__kicker' }, '07 / 设置'),
     h('h2', { class: 'section__title' }, '设置'),
     h(
       'p',

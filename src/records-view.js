@@ -1,8 +1,14 @@
 import { h, mount } from './dom.js';
-import { getAll, get, put, del } from './db.js';
+import { getAll, get, put, del, getSettings, saveSettings } from './db.js';
 import { showToast } from './toast.js';
 import { openRecordInNewWindows, openRecordInCurrentWindow, openRecordTab } from './restore.js';
 import { exportRecords } from './export.js';
+import {
+  clearAutoSnapshots,
+  formatSnapshotTime,
+  getAutoSnapshotConfig,
+  trimAutoSnapshots,
+} from './snapshots.js';
 import {
   applyAiSelectionToRecord,
   getAiConfig,
@@ -15,6 +21,25 @@ import {
 
 const PAGE_SIZE = 50;
 
+const VIEW_META = {
+  manual: {
+    kicker: '02 / 我的保存',
+    title: '我的保存',
+    desc: '按时间倒序浏览你主动保存的标签记录。默认折叠，展开后可按组预览、逐条打开或移动；支持搜索与按组筛选。',
+    empty: '还没有手动保存的记录。到「当前标签」勾选标签页并保存，记录会出现在这里。',
+    searchPlaceholder: '搜索我的保存、组、标签标题、描述或 URL',
+    searchLabel: '搜索我的保存记录',
+  },
+  snapshots: {
+    kicker: '04 / 自动快照',
+    title: '自动快照',
+    desc: '浏览自动快照、崩溃恢复与导入等系统记录。可查看保留策略、调整保留份数并清理自动快照；默认折叠，支持搜索与按组筛选。',
+    empty: '还没有自动快照或其他系统记录。可在「设置」中开启自动快照，或等待窗口关闭前/启动时自动生成。',
+    searchPlaceholder: '搜索自动快照、组、标签标题、描述或 URL',
+    searchLabel: '搜索自动快照记录',
+  },
+};
+
 const state = {
   records: [],
   loading: true,
@@ -25,14 +50,23 @@ const state = {
   expanded: new Set(),
   editingId: null,
   draftingName: '',
+  editingDesc: null,
+  draftingDesc: '',
+  savingDesc: false,
   moveTabId: null,
   targetId: null,
   ai: null,
+  snapshotConfig: null,
+  keepDraft: null,
+  savingKeep: false,
+  clearConfirm: false,
+  clearingSnapshots: false,
 };
 
 let container = null;
 let boundContainer = null;
 let active = false;
+let mode = 'manual';
 let listenersBound = false;
 let renderTimer = null;
 let searchTimer = null;
@@ -43,6 +77,7 @@ let pendingFocusId = '';
 let scrollTargetId = '';
 let targetTimer = null;
 let aiRun = 0;
+let refreshRun = 0;
 
 function parseFocusRecordId() {
   const raw = location.hash.replace(/^#/, '');
@@ -77,6 +112,14 @@ function kindLabel(kind) {
     default:
       return kind || '手动';
   }
+}
+
+function isManualRecord(record) {
+  return !!record && (record.kind === 'manual' || !record.kind);
+}
+
+function belongsToMode(record, viewMode = mode) {
+  return viewMode === 'manual' ? isManualRecord(record) : !isManualRecord(record);
 }
 
 function hostOf(url) {
@@ -121,7 +164,7 @@ function recordMatchesQuery(record, needle) {
     for (const g of w.groups || []) {
       parts.push(g.name || '');
       for (const t of g.tabs || []) {
-        parts.push(t.title || '', t.url || '');
+        parts.push(t.title || '', t.url || '', t.description || '');
       }
     }
   }
@@ -165,11 +208,22 @@ function getRecord(recordId) {
 }
 
 async function refresh() {
+  const run = ++refreshRun;
+  const currentMode = mode;
   try {
-    const records = await getAll('records');
+    const [all, settings] = await Promise.all([
+      getAll('records'),
+      currentMode === 'snapshots' ? getSettings() : Promise.resolve(null),
+    ]);
+    if (run !== refreshRun || !active || currentMode !== mode) return;
+    const records = all.filter((r) => belongsToMode(r, currentMode));
     records.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     state.records = records;
     state.error = null;
+    state.snapshotConfig = currentMode === 'snapshots' ? getAutoSnapshotConfig(settings) : null;
+    if (!records.some((r) => r && r.kind === 'auto')) {
+      state.clearConfirm = false;
+    }
     for (const id of [...state.expanded]) {
       if (!records.some((r) => r.id === id)) state.expanded.delete(id);
     }
@@ -195,20 +249,28 @@ async function refresh() {
           }
         }, 2500);
       } else {
+        const other = all.find((r) => r.id === focusId);
+        const targetRoute = other ? (isManualRecord(other) ? 'manual' : 'records') : '';
+        if (targetRoute && targetRoute !== currentMode) {
+          location.hash = `#${targetRoute}?record=${encodeURIComponent(focusId)}`;
+          return;
+        }
         showToast({ message: '未找到该记录，可能已被删除', type: 'error', duration: 4000 });
       }
     }
   } catch (err) {
+    if (run !== refreshRun || !active || currentMode !== mode) return;
     console.error('[TabStow] read records failed', err);
     state.error = err;
   }
+  if (run !== refreshRun || !active || currentMode !== mode) return;
   state.loading = false;
   scheduleRender();
 }
 
 function scheduleRender() {
   if (!active || !container) return;
-  if (state.editingId) return;
+  if (state.editingId || state.editingDesc) return;
   clearTimeout(renderTimer);
   renderTimer = setTimeout(() => {
     if (active) render();
@@ -272,9 +334,74 @@ function buildMoveSelect(record, tab, currentGroupId) {
   return sel;
 }
 
+function tabDescription(tab) {
+  return typeof tab.description === 'string' ? tab.description.trim() : '';
+}
+
+function isEditingDesc(record, tab) {
+  return !!(
+    state.editingDesc &&
+    state.editingDesc.recordId === record.id &&
+    state.editingDesc.tabId === tab.id
+  );
+}
+
+function renderTabDescEditor(record, tab) {
+  return h(
+    'div',
+    { class: 'record-tab__desc-editor' },
+    h('input', {
+      class: 'record-tab__desc-input',
+      type: 'text',
+      maxlength: '200',
+      value: state.draftingDesc,
+      placeholder: '描述这个标签页是做什么的',
+      'aria-label': '标签页描述',
+      dataset: { descInput: `${record.id}::${tab.id}` },
+      disabled: state.savingDesc,
+      onInput: (e) => {
+        state.draftingDesc = e.target.value;
+      },
+      onKeydown: (e) => {
+        if (e.isComposing) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitTabDesc(record.id, tab.id);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          cancelTabDesc();
+        }
+      },
+    }),
+    h(
+      'button',
+      {
+        class: 'link-btn',
+        type: 'button',
+        dataset: { act: 'save-tab-desc', recordId: record.id, tabId: tab.id },
+        disabled: state.savingDesc,
+      },
+      state.savingDesc ? '保存中…' : '保存',
+    ),
+    h(
+      'button',
+      {
+        class: 'link-btn',
+        type: 'button',
+        dataset: { act: 'cancel-tab-desc' },
+        disabled: state.savingDesc,
+      },
+      '取消',
+    ),
+  );
+}
+
 function renderRecordTab(record, group, tab) {
   const isMoving = state.moveTabId === tab.id;
   const canMove = totalGroups(record) > 1;
+  const description = tabDescription(tab);
+  const editingDesc = isEditingDesc(record, tab);
+  const canEditDesc = mode === 'manual';
   const actions = h(
     'span',
     { class: 'tab-row__actions record-tab__actions' },
@@ -287,6 +414,17 @@ function renderRecordTab(record, group, tab) {
       },
       '打开',
     ),
+    canEditDesc && !editingDesc
+      ? h(
+          'button',
+          {
+            class: 'link-btn',
+            type: 'button',
+            dataset: { act: 'edit-tab-desc', recordId: record.id, tabId: tab.id },
+          },
+          description ? '编辑描述' : '添加描述',
+        )
+      : null,
     isMoving
       ? [
           buildMoveSelect(record, tab, group.id),
@@ -319,14 +457,23 @@ function renderRecordTab(record, group, tab) {
     { class: 'tab-row record-tab' },
     buildTabIcon(tab),
     h(
-      'button',
-      {
-        class: 'tab-row__title',
-        type: 'button',
-        title: tab.url,
-        dataset: { act: 'open-record-tab', recordId: record.id, tabId: tab.id },
-      },
-      tab.title || tab.url || '未命名',
+      'div',
+      { class: 'record-tab__main' },
+      h(
+        'button',
+        {
+          class: 'tab-row__title',
+          type: 'button',
+          title: tab.url,
+          dataset: { act: 'open-record-tab', recordId: record.id, tabId: tab.id },
+        },
+        tab.title || tab.url || '未命名',
+      ),
+      editingDesc
+        ? renderTabDescEditor(record, tab)
+        : description
+          ? h('p', { class: 'record-tab__desc', title: description }, description)
+          : null,
     ),
     h('span', { class: 'tab-row__domain' }, hostOf(tab.url)),
     tab.pinned ? h('span', { class: 'tag' }, '置顶') : null,
@@ -705,25 +852,151 @@ function onSearchInput(value) {
   }, 150);
 }
 
+function renderSnapshotPolicy() {
+  if (mode !== 'snapshots') return null;
+  const cfg = state.snapshotConfig || getAutoSnapshotConfig(null);
+  const autoRecords = state.records.filter((r) => r && r.kind === 'auto');
+  const autoCount = autoRecords.length;
+  const otherCount = state.records.length - autoCount;
+  const lastAutoAt = autoRecords.reduce((max, r) => Math.max(max, r.createdAt || 0), 0);
+  const detail = cfg.enabled
+    ? `每 ${cfg.intervalMin} 分钟自动生成；当前自动快照 ${autoCount} 份${lastAutoAt ? `，最近生成于 ${formatSnapshotTime(lastAutoAt)}` : ''}。`
+    : `自动快照当前未开启；当前自动快照 ${autoCount} 份。可在「设置」中开启自动快照。`;
+  return h(
+    'div',
+    { class: 'snapshot-policy' },
+    h(
+      'div',
+      { class: 'snapshot-policy__main' },
+      h(
+        'div',
+        { class: 'snapshot-policy__head' },
+        h('strong', {}, '自动快照保留策略'),
+        h(
+          'span',
+          { class: `snapshot-policy__state${cfg.enabled ? ' snapshot-policy__state--on' : ''}` },
+          cfg.enabled ? '已开启' : '未开启',
+        ),
+      ),
+      h('p', { class: 'snapshot-policy__text' }, detail),
+      h(
+        'div',
+        { class: 'snapshot-policy__keep' },
+        h('label', { class: 'snapshot-policy__keep-label', for: 'snap-keep' }, '保留最近'),
+        h('input', {
+          id: 'snap-keep',
+          class: 'snapshot-policy__keep-input',
+          type: 'number',
+          min: '1',
+          max: '100',
+          step: '1',
+          value: state.keepDraft != null ? state.keepDraft : String(cfg.keep),
+          disabled: state.savingKeep,
+          'aria-label': '自动快照保留份数',
+          onInput: (e) => {
+            state.keepDraft = e.target.value;
+          },
+          onKeydown: (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              doSaveKeep();
+            }
+          },
+        }),
+        h('span', { class: 'snapshot-policy__keep-unit' }, '份'),
+        h(
+          'button',
+          {
+            class: 'btn btn--sm',
+            type: 'button',
+            dataset: { act: 'save-keep' },
+            disabled: state.savingKeep,
+          },
+          state.savingKeep ? '保存中…' : '保存',
+        ),
+        h('span', { class: 'snapshot-policy__keep-hint' }, '范围 1–100，仅裁剪自动快照'),
+      ),
+      otherCount > 0
+        ? h(
+            'p',
+            { class: 'snapshot-policy__note' },
+            `另有崩溃恢复 / 导入等其他记录 ${otherCount} 条，不受清空自动快照影响。`,
+          )
+        : null,
+    ),
+    h(
+      'div',
+      { class: 'snapshot-policy__actions' },
+      h('a', { class: 'btn btn--sm', href: '#settings' }, '管理快照设置'),
+      h(
+        'button',
+        {
+          class: 'btn btn--sm',
+          type: 'button',
+          dataset: { act: 'clear-snapshots' },
+          disabled: autoCount === 0 || state.clearingSnapshots,
+        },
+        state.clearingSnapshots ? '正在清空…' : '清空自动快照',
+      ),
+    ),
+    state.clearConfirm
+      ? h(
+          'div',
+          { class: 'snapshot-policy__confirm' },
+          h(
+            'span',
+            { class: 'snapshot-policy__confirm-text' },
+            `确认清空全部 ${autoCount} 份自动快照？手动保存、崩溃恢复与导入记录不受影响。`,
+          ),
+          h(
+            'button',
+            {
+              class: 'btn btn--sm btn--accent',
+              type: 'button',
+              dataset: { act: 'clear-snapshots-confirm' },
+              disabled: state.clearingSnapshots,
+            },
+            state.clearingSnapshots ? '正在清空…' : '确认清空',
+          ),
+          h(
+            'button',
+            {
+              class: 'btn btn--sm',
+              type: 'button',
+              dataset: { act: 'clear-snapshots-cancel' },
+              disabled: state.clearingSnapshots,
+            },
+            '取消',
+          ),
+        )
+      : null,
+  );
+}
+
 function render() {
   if (!active || !container) return;
   if (state.editingId && !getRecord(state.editingId)) {
     state.editingId = null;
     state.draftingName = '';
   }
+  if (state.editingDesc) {
+    const descRecord = getRecord(state.editingDesc.recordId);
+    const descFound = descRecord ? findTab(descRecord, state.editingDesc.tabId) : null;
+    if (!descFound || mode !== 'manual') {
+      state.editingDesc = null;
+      state.draftingDesc = '';
+    }
+  }
   const prevActive = document.activeElement;
   const refocusSearch = !!(prevActive && prevActive.id === 'rec-search');
+  const meta = VIEW_META[mode];
 
   const head = h(
     'header',
     { class: 'section-head' },
-    h('p', { class: 'section__kicker' }, '02 / 已保存记录'),
-    h('h2', { class: 'section__title' }, '已保存记录'),
-    h(
-      'p',
-      { class: 'section__desc' },
-      '按时间倒序浏览保存过的标签记录。默认折叠，展开后可按组预览、逐条打开或移动；支持搜索与按组筛选。',
-    ),
+    h('p', { class: 'section__kicker' }, meta.kicker),
+    h('h2', { class: 'section__title' }, meta.title),
+    h('p', { class: 'section__desc' }, meta.desc),
   );
 
   if (state.loading && !state.records.length) {
@@ -776,8 +1049,8 @@ function render() {
     id: 'rec-search',
     class: 'rec-search',
     type: 'search',
-    placeholder: '搜索记录、组、标签标题或 URL',
-    'aria-label': '搜索已保存记录',
+    placeholder: meta.searchPlaceholder,
+    'aria-label': meta.searchLabel,
     value: state.query,
     autocomplete: 'off',
     onInput: (e) => {
@@ -802,7 +1075,7 @@ function render() {
 
   let body;
   if (!total) {
-    body = h('p', { class: 'empty' }, '还没有已保存记录。到「当前标签」勾选标签页并保存，记录会出现在这里。');
+    body = h('p', { class: 'empty' }, meta.empty);
   } else if (!records.length) {
     body = h('p', { class: 'empty' }, '没有符合条件的记录。');
   } else {
@@ -828,6 +1101,7 @@ function render() {
       'section',
       { class: 'section records-section' },
       head,
+      renderSnapshotPolicy(),
       state.error ? h('p', { class: 'inline-error' }, `刷新失败：${state.error.message || state.error}`) : null,
       h(
         'div',
@@ -874,6 +1148,17 @@ function render() {
       input.focus();
       input.select();
     }
+  } else if (state.editingDesc) {
+    const input = container.querySelector('input[data-desc-input]');
+    if (input) {
+      input.focus();
+      const len = input.value.length;
+      try {
+        input.setSelectionRange(len, len);
+      } catch {
+        /* ignore */
+      }
+    }
   } else if (refocusSearch) {
     const input = container.querySelector('#rec-search');
     if (input) {
@@ -903,8 +1188,85 @@ function startRename(recordId) {
   if (!record) return;
   state.editingId = recordId;
   state.draftingName = record.name || '';
+  state.editingDesc = null;
+  state.draftingDesc = '';
   state.moveTabId = null;
   render();
+}
+
+function startEditTabDesc(recordId, tabId) {
+  if (mode !== 'manual') return;
+  const record = getRecord(recordId);
+  const found = record ? findTab(record, tabId) : null;
+  if (!found) return;
+  state.editingId = null;
+  state.draftingName = '';
+  state.editingDesc = { recordId, tabId };
+  state.draftingDesc = tabDescription(found.tab);
+  state.moveTabId = null;
+  render();
+}
+
+function cancelTabDesc() {
+  if (state.savingDesc) return;
+  state.editingDesc = null;
+  state.draftingDesc = '';
+  if (active) render();
+}
+
+async function commitTabDesc(recordId, tabId) {
+  if (
+    !state.editingDesc ||
+    state.editingDesc.recordId !== recordId ||
+    state.editingDesc.tabId !== tabId
+  ) {
+    return;
+  }
+  if (busy || state.savingDesc) return;
+  const record = getRecord(recordId);
+  const found = record ? findTab(record, tabId) : null;
+  if (!found) {
+    state.editingDesc = null;
+    state.draftingDesc = '';
+    if (active) render();
+    return;
+  }
+  const input = container && container.querySelector('input[data-desc-input]');
+  const raw = input ? input.value : state.draftingDesc;
+  const desc = String(raw == null ? '' : raw).trim();
+  if (desc.length > 200) {
+    showToast({ message: '描述最多 200 字', type: 'error', duration: 3000 });
+    return;
+  }
+  const prevDesc = tabDescription(found.tab);
+  if (desc === prevDesc) {
+    state.editingDesc = null;
+    state.draftingDesc = '';
+    if (active) render();
+    return;
+  }
+  busy = true;
+  state.savingDesc = true;
+  const prevUpdatedAt = record.updatedAt;
+  if (desc) found.tab.description = desc;
+  else delete found.tab.description;
+  record.updatedAt = Date.now();
+  try {
+    await put('records', record);
+    state.editingDesc = null;
+    state.draftingDesc = '';
+    showToast({ message: desc ? '描述已保存' : '描述已清除', type: 'success', duration: 2500 });
+  } catch (err) {
+    if (prevDesc) found.tab.description = prevDesc;
+    else delete found.tab.description;
+    record.updatedAt = prevUpdatedAt;
+    console.error('[TabStow] save tab description failed', err);
+    showToast({ message: `保存描述失败：${err.message || err}`, type: 'error', duration: 6000 });
+  } finally {
+    busy = false;
+    state.savingDesc = false;
+    if (active) render();
+  }
 }
 
 function cancelRename() {
@@ -954,6 +1316,10 @@ async function doDeleteRecord(recordId) {
       state.editingId = null;
       state.draftingName = '';
     }
+    if (state.editingDesc && state.editingDesc.recordId === recordId) {
+      state.editingDesc = null;
+      state.draftingDesc = '';
+    }
     if (state.ai && state.ai.recordId === recordId) {
       state.ai = null;
       aiRun += 1;
@@ -991,6 +1357,10 @@ async function doDeleteTab(recordId, tabId) {
     record.updatedAt = Date.now();
     await put('records', record);
     if (state.moveTabId === tabId) state.moveTabId = null;
+    if (state.editingDesc && state.editingDesc.recordId === recordId && state.editingDesc.tabId === tabId) {
+      state.editingDesc = null;
+      state.draftingDesc = '';
+    }
     showToast({ message: '标签已移入回收站', type: 'success', duration: 3000 });
     if (active) render();
   } catch (err) {
@@ -1266,6 +1636,85 @@ async function doApplyAi(recordId) {
   }
 }
 
+async function doSaveKeep() {
+  if (busy || state.savingKeep) return;
+  const cfg = state.snapshotConfig || getAutoSnapshotConfig(null);
+  const input = container && container.querySelector('#snap-keep');
+  const raw = input ? input.value : state.keepDraft != null ? state.keepDraft : String(cfg.keep);
+  const text = String(raw == null ? '' : raw).trim();
+  const n = Number(text);
+  if (text === '' || !Number.isFinite(n)) {
+    state.keepDraft = null;
+    render();
+    showToast({ message: '请输入有效数字', type: 'error', duration: 3000 });
+    return;
+  }
+  const keep = Math.min(100, Math.max(1, Math.floor(n)));
+  if (keep === cfg.keep) {
+    state.keepDraft = null;
+    render();
+    showToast({ message: '保留份数未变化', type: 'info', duration: 2000 });
+    return;
+  }
+  state.savingKeep = true;
+  state.keepDraft = String(keep);
+  render();
+  try {
+    const next = await saveSettings({ autoSnapshotKeep: keep });
+    state.snapshotConfig = getAutoSnapshotConfig(next);
+    let removed = 0;
+    let trimError = null;
+    try {
+      removed = await trimAutoSnapshots(keep);
+    } catch (err) {
+      trimError = err;
+      console.error('[TabStow] trim auto snapshots failed', err);
+    }
+    state.keepDraft = null;
+    if (trimError) {
+      showToast({
+        message: `已保存保留份数，但清理旧快照失败：${trimError.message || trimError}`,
+        type: 'error',
+        duration: 6000,
+      });
+    } else {
+      const parts = [`已设置保留最近 ${keep} 份自动快照`];
+      if (removed > 0) parts.push(`清理 ${removed} 份旧快照`);
+      showToast({ message: parts.join('，'), type: 'success', duration: 3500 });
+    }
+    await refresh();
+  } catch (err) {
+    state.keepDraft = null;
+    console.error('[TabStow] save auto snapshot keep failed', err);
+    showToast({ message: `保存失败：${err.message || err}`, type: 'error', duration: 6000 });
+  } finally {
+    state.savingKeep = false;
+    if (active) render();
+  }
+}
+
+async function doClearSnapshots() {
+  if (busy || state.clearingSnapshots) return;
+  state.clearingSnapshots = true;
+  render();
+  try {
+    const removed = await clearAutoSnapshots();
+    state.clearConfirm = false;
+    showToast({
+      message: removed ? `已清空 ${removed} 份自动快照` : '没有可清空的自动快照',
+      type: 'success',
+      duration: 3500,
+    });
+    await refresh();
+  } catch (err) {
+    console.error('[TabStow] clear auto snapshots failed', err);
+    showToast({ message: `清空失败：${err.message || err}`, type: 'error', duration: 6000 });
+  } finally {
+    state.clearingSnapshots = false;
+    if (active) render();
+  }
+}
+
 function onClick(e) {
   const btn = e.target.closest('[data-act]');
   if (!btn || !container.contains(btn)) return;
@@ -1282,14 +1731,39 @@ function onClick(e) {
       break;
     case 'toggle-record': {
       if (!recordId) break;
-      if (state.expanded.has(recordId)) state.expanded.delete(recordId);
-      else state.expanded.add(recordId);
+      if (state.expanded.has(recordId)) {
+        state.expanded.delete(recordId);
+        if (state.editingDesc && state.editingDesc.recordId === recordId) {
+          state.editingDesc = null;
+          state.draftingDesc = '';
+        }
+      } else {
+        state.expanded.add(recordId);
+      }
       state.moveTabId = null;
       render();
       break;
     }
     case 'load-more':
       state.limit += PAGE_SIZE;
+      render();
+      break;
+    case 'save-keep':
+      if (mode !== 'snapshots') break;
+      doSaveKeep();
+      break;
+    case 'clear-snapshots':
+      if (mode !== 'snapshots' || state.clearingSnapshots) break;
+      state.clearConfirm = true;
+      render();
+      break;
+    case 'clear-snapshots-confirm':
+      if (mode !== 'snapshots') break;
+      doClearSnapshots();
+      break;
+    case 'clear-snapshots-cancel':
+      if (state.clearingSnapshots) break;
+      state.clearConfirm = false;
       render();
       break;
     case 'rename-record':
@@ -1349,6 +1823,15 @@ function onClick(e) {
         scope: 'all',
       });
       break;
+    case 'edit-tab-desc':
+      startEditTabDesc(recordId, tabId);
+      break;
+    case 'save-tab-desc':
+      commitTabDesc(recordId, tabId);
+      break;
+    case 'cancel-tab-desc':
+      cancelTabDesc();
+      break;
     case 'open-record-tab':
       doOpenTab(recordId, tabId);
       break;
@@ -1368,9 +1851,42 @@ function onClick(e) {
   }
 }
 
-export function attachRecordsView(el) {
+export function attachRecordsView(el, options = {}) {
   container = el;
   active = true;
+  mode = options && options.mode === 'snapshots' ? 'snapshots' : 'manual';
+
+  clearTimeout(renderTimer);
+  clearTimeout(searchTimer);
+  if (targetTimer) {
+    clearTimeout(targetTimer);
+    targetTimer = null;
+  }
+  composing = false;
+  refreshRun += 1;
+  aiRun += 1;
+
+  state.records = [];
+  state.loading = true;
+  state.error = null;
+  state.query = '';
+  state.groupFilter = '';
+  state.limit = PAGE_SIZE;
+  state.expanded = new Set();
+  state.editingId = null;
+  state.draftingName = '';
+  state.editingDesc = null;
+  state.draftingDesc = '';
+  state.savingDesc = false;
+  state.moveTabId = null;
+  state.targetId = null;
+  state.ai = null;
+  state.snapshotConfig = null;
+  state.keepDraft = null;
+  state.clearConfirm = false;
+  state.clearingSnapshots = false;
+  pendingFocusId = '';
+  scrollTargetId = '';
 
   if (boundContainer !== el) {
     boundContainer = el;
@@ -1391,21 +1907,7 @@ export function attachRecordsView(el) {
   }
 
   const focusId = parseFocusRecordId();
-  if (focusId) {
-    pendingFocusId = focusId;
-    state.query = '';
-    state.groupFilter = '';
-    state.moveTabId = null;
-    state.limit = PAGE_SIZE;
-    state.targetId = null;
-    scrollTargetId = '';
-    if (targetTimer) {
-      clearTimeout(targetTimer);
-      targetTimer = null;
-    }
-  } else {
-    pendingFocusId = '';
-  }
+  if (focusId) pendingFocusId = focusId;
 
   render();
   refresh();
@@ -1413,6 +1915,7 @@ export function attachRecordsView(el) {
 
 export function detachRecordsView() {
   active = false;
+  refreshRun += 1;
   clearTimeout(renderTimer);
   clearTimeout(searchTimer);
   if (targetTimer) {
@@ -1423,9 +1926,16 @@ export function detachRecordsView() {
   state.moveTabId = null;
   state.editingId = null;
   state.draftingName = '';
+  state.editingDesc = null;
+  state.draftingDesc = '';
+  state.savingDesc = false;
   state.targetId = null;
   pendingFocusId = '';
   scrollTargetId = '';
   state.ai = null;
+  state.snapshotConfig = null;
+  state.keepDraft = null;
+  state.clearConfirm = false;
+  state.clearingSnapshots = false;
   aiRun += 1;
 }

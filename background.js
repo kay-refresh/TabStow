@@ -498,7 +498,7 @@ async function handleUndoNotification(recordId) {
   }
   if (!pending || pending.recordId !== recordId) {
     await notify(`undo-error-${Date.now()}`, {
-      message: '撤销信息已过期，请到管理页「已保存记录」手动打开',
+      message: '撤销信息已过期，请到管理页「我的保存」手动打开',
     });
     return;
   }

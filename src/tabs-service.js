@@ -73,13 +73,28 @@ function buildWindowModel(win, tabs, groupById) {
   };
 }
 
-export async function readOpenWindows() {
-  const [windows, tabs, groups] = await Promise.all([
-    chrome.windows.getAll({ populate: true }),
-    chrome.tabs.query({}),
-    chrome.tabGroups.query({}),
-  ]);
+async function readTabGroups(tabs) {
+  const groupIds = [
+    ...new Set(
+      (tabs || [])
+        .map((tab) => tab.groupId)
+        .filter((id) => typeof id === 'number' && id >= 0),
+    ),
+  ];
+  if (!groupIds.length) return [];
+  const groups = await Promise.all(
+    groupIds.map((id) => chrome.tabGroups.get(id).catch(() => null)),
+  );
+  return groups.filter(Boolean);
+}
 
+export async function readOpenWindows() {
+  const windows = await chrome.windows.getAll({ populate: true });
+  const usableWindows = windows.filter((win) => win.type !== 'devtools');
+  if (!usableWindows.length) return [];
+
+  const tabs = await chrome.tabs.query({});
+  const groups = await readTabGroups(tabs);
   const groupById = new Map(groups.map((g) => [g.id, g]));
   const tabsByWindow = new Map();
   for (const tab of tabs) {
@@ -88,8 +103,7 @@ export async function readOpenWindows() {
   }
 
   const result = [];
-  for (const win of windows) {
-    if (win.type === 'devtools') continue;
+  for (const win of usableWindows) {
     const model = buildWindowModel(win, tabsByWindow.get(win.id), groupById);
     if (model) result.push(model);
   }
@@ -98,12 +112,12 @@ export async function readOpenWindows() {
 }
 
 export async function readWindowById(windowId) {
-  const [win, tabs, groups] = await Promise.all([
+  const [win, tabs] = await Promise.all([
     chrome.windows.get(windowId),
     chrome.tabs.query({ windowId }),
-    chrome.tabGroups.query({ windowId }),
   ]);
-  const groupById = new Map((groups || []).map((g) => [g.id, g]));
+  const groups = await readTabGroups(tabs);
+  const groupById = new Map(groups.map((g) => [g.id, g]));
   const model = buildWindowModel(win, tabs, groupById);
   if (!model) throw new Error('当前窗口没有标签页');
   return model;

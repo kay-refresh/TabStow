@@ -139,7 +139,7 @@ function render() {
   const head = h(
     'header',
     { class: 'section-head' },
-    h('p', { class: 'section__kicker' }, '04 / 回收站'),
+    h('p', { class: 'section__kicker' }, '05 / 回收站'),
     h('h2', { class: 'section__title' }, '回收站'),
     h(
       'p',
@@ -225,7 +225,7 @@ function render() {
     body = h(
       'p',
       { class: 'empty' },
-      `回收站是空的。在「已保存记录」中删除的记录或标签会出现在这里，超过保留天数（${state.retentionDays} 天）后自动清理。`,
+      `回收站是空的。在「我的保存」或「自动快照」中删除的记录或标签会出现在这里，超过保留天数（${state.retentionDays} 天）后自动清理。`,
     );
   } else {
     body = h('div', { class: 'trash-list' }, state.items.map((item) => renderTrashItem(item)));
