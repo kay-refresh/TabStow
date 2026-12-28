@@ -237,6 +237,36 @@
   font-weight: 700;
 }
 
+.current-search {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 320px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font: inherit;
+  font-size: var(--fs-small);
+  color: var(--ink);
+}
+
+.current-search:focus {
+  border-color: var(--ink);
+}
+
+.current-search__count {
+  font-size: var(--fs-meta);
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .current-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+}
+
 .window-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -315,7 +345,32 @@
   display: flex;
   align-items: center;
   gap: var(--space-1);
+  width: 100%;
   padding: 4px 0 6px;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.group__head:hover .group__name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.group__chevron {
+  width: 12px;
+  flex: none;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.group.is-collapsed .tab-list {
+  display: none;
 }
 
 .group__bar {
@@ -576,18 +631,6 @@
   border-color: var(--ink);
 }
 
-.rec-filter {
-  height: 34px;
-  max-width: 200px;
-  min-width: 0;
-  padding: 0 8px;
-  border: 1px solid var(--line);
-  background: var(--paper);
-  font: inherit;
-  font-size: var(--fs-small);
-  color: var(--ink);
-}
-
 .records-count {
   margin-left: auto;
   font-size: var(--fs-meta);
@@ -707,21 +750,161 @@
   min-width: 0;
 }
 
-.record-window {
-  display: grid;
+.record-batch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--paper-alt);
   min-width: 0;
 }
 
-.record-window__title {
+.record-batch__count {
+  font-size: var(--fs-small);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-dock {
+  position: fixed;
+  top: 120px;
+  right: 20px;
+  z-index: 40;
+  width: 248px;
+  max-height: calc(100vh - 144px);
+  overflow-y: auto;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--ink);
+  border-top: 2px solid var(--ink);
+  background: var(--paper);
+  min-width: 0;
+}
+
+.batch-dock__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.batch-dock__count {
+  font-size: var(--fs-small);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-dock__section {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.batch-dock__new {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.batch-dock__title {
+  margin: 0;
   font-size: var(--fs-meta);
   font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.batch-dock__groups {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.batch-dock__group {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font: inherit;
   color: var(--ink);
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--line);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.batch-dock__group:hover,
+.batch-dock__group:focus-visible {
+  border-color: var(--ink);
+  background: var(--paper-alt);
+}
+
+.batch-dock__group-name {
+  font-size: var(--fs-small);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.batch-dock__group-meta {
+  font-size: 11px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-dock__new-row {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.batch-dock__input {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font: inherit;
+  font-size: var(--fs-small);
+  color: var(--ink);
+}
+
+.batch-dock__input:focus {
+  border-color: var(--ink);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.batch-dock__hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 860px) {
+  .view:has(.batch-dock) .records-section {
+    padding-right: 272px;
+  }
+}
+
+@media (max-width: 859px) {
+  .batch-dock {
+    top: auto;
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    width: auto;
+    max-height: 46vh;
+  }
 }
 
 .record-tab .tab-row__actions {
@@ -772,18 +955,6 @@
 
 .record-tab__desc-input:focus {
   border-color: var(--ink);
-}
-
-.record-move-select {
-  max-width: 180px;
-  min-width: 0;
-  height: 24px;
-  padding: 0 4px;
-  border: 1px solid var(--ink);
-  background: var(--paper);
-  font: inherit;
-  font-size: 11px;
-  color: var(--ink);
 }
 
 .record-more {

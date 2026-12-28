@@ -25,17 +25,17 @@ const VIEW_META = {
   manual: {
     kicker: '02 / 我的保存',
     title: '我的保存',
-    desc: '按时间倒序浏览你主动保存的标签记录。默认折叠，展开后可按组预览、逐条打开或移动；支持搜索与按组筛选。',
+    desc: '按时间倒序浏览你主动保存的标签记录。默认折叠，展开后标签平铺显示，可逐条打开或勾选批量移动到其他记录；支持搜索。',
     empty: '还没有手动保存的记录。到「当前标签」勾选标签页并保存，记录会出现在这里。',
-    searchPlaceholder: '搜索我的保存、组、标签标题、描述或 URL',
+    searchPlaceholder: '搜索我的保存、标签标题、描述或 URL',
     searchLabel: '搜索我的保存记录',
   },
   snapshots: {
     kicker: '04 / 自动快照',
     title: '自动快照',
-    desc: '浏览自动快照、崩溃恢复与导入等系统记录。可查看保留策略、调整保留份数并清理自动快照；默认折叠，支持搜索与按组筛选。',
+    desc: '浏览自动快照、崩溃恢复与导入等系统记录。可查看保留策略、调整保留份数并清理自动快照；默认折叠，展开后标签平铺显示，支持搜索。',
     empty: '还没有自动快照或其他系统记录。可在「设置」中开启自动快照，或等待窗口关闭前/启动时自动生成。',
-    searchPlaceholder: '搜索自动快照、组、标签标题、描述或 URL',
+    searchPlaceholder: '搜索自动快照、标签标题、描述或 URL',
     searchLabel: '搜索自动快照记录',
   },
 };
@@ -45,7 +45,6 @@ const state = {
   loading: true,
   error: null,
   query: '',
-  groupFilter: '',
   limit: PAGE_SIZE,
   expanded: new Set(),
   editingId: null,
@@ -53,7 +52,8 @@ const state = {
   editingDesc: null,
   draftingDesc: '',
   savingDesc: false,
-  moveTabId: null,
+  batchTabIds: new Set(),
+  batchNewRecordName: '',
   targetId: null,
   ai: null,
   snapshotConfig: null,
@@ -138,22 +138,39 @@ function totalTabs(record) {
   return n;
 }
 
-function totalGroups(record) {
-  let n = 0;
-  for (const w of record.windows || []) n += (w.groups || []).length;
-  return n;
-}
-
-function allGroupNames() {
-  const names = new Set();
-  for (const record of state.records) {
-    for (const w of record.windows || []) {
-      for (const g of w.groups || []) {
-        if (g.name) names.add(g.name);
-      }
+function recordTabIds(record) {
+  const ids = [];
+  for (const win of record.windows || []) {
+    for (const g of win.groups || []) {
+      for (const t of g.tabs || []) ids.push(t.id);
     }
   }
-  return [...names].sort((a, b) => a.localeCompare(b, 'zh'));
+  return ids;
+}
+
+function clearBatchSelection() {
+  state.batchTabIds = new Set();
+  state.batchNewRecordName = '';
+}
+
+function isBatchSelectable(record) {
+  return mode === 'manual' && totalTabs(record) > 0;
+}
+
+function pruneBatchSelection() {
+  if (!state.batchTabIds.size) return;
+  if (mode !== 'manual') {
+    clearBatchSelection();
+    return;
+  }
+  const valid = new Set();
+  for (const record of state.records) {
+    for (const id of recordTabIds(record)) valid.add(id);
+  }
+  for (const id of [...state.batchTabIds]) {
+    if (!valid.has(id)) state.batchTabIds.delete(id);
+  }
+  if (!state.batchTabIds.size) clearBatchSelection();
 }
 
 function recordMatchesQuery(record, needle) {
@@ -171,19 +188,9 @@ function recordMatchesQuery(record, needle) {
   return parts.some((s) => s.toLowerCase().includes(needle));
 }
 
-function recordMatchesGroup(record, groupName) {
-  if (!groupName) return true;
-  for (const w of record.windows || []) {
-    for (const g of w.groups || []) {
-      if (g.name === groupName) return true;
-    }
-  }
-  return false;
-}
-
 function filteredRecords() {
   const needle = state.query.trim().toLowerCase();
-  return state.records.filter((r) => recordMatchesGroup(r, state.groupFilter) && recordMatchesQuery(r, needle));
+  return state.records.filter((r) => recordMatchesQuery(r, needle));
 }
 
 function findTab(record, tabId) {
@@ -201,6 +208,21 @@ function cleanupRecord(record) {
     win.groups = (win.groups || []).filter((g) => (g.tabs || []).length > 0);
   }
   record.windows = (record.windows || []).filter((w) => (w.groups || []).length > 0);
+}
+
+function appendTabsToRecord(record, tabs) {
+  if (!Array.isArray(record.windows)) record.windows = [];
+  let win = record.windows[record.windows.length - 1];
+  if (!win) {
+    win = { id: uid(), title: record.name || '未命名窗口', groups: [] };
+    record.windows.push(win);
+  }
+  if (!Array.isArray(win.groups) || !win.groups.length) {
+    win.groups = [{ id: uid(), name: '未分组', source: 'none', tabs: [] }];
+  }
+  const group = win.groups[win.groups.length - 1];
+  if (!Array.isArray(group.tabs)) group.tabs = [];
+  group.tabs.push(...tabs);
 }
 
 function getRecord(recordId) {
@@ -221,6 +243,7 @@ async function refresh() {
     state.records = records;
     state.error = null;
     state.snapshotConfig = currentMode === 'snapshots' ? getAutoSnapshotConfig(settings) : null;
+    pruneBatchSelection();
     if (!records.some((r) => r && r.kind === 'auto')) {
       state.clearConfirm = false;
     }
@@ -277,18 +300,6 @@ function scheduleRender() {
   }, 60);
 }
 
-const RECORD_GROUP_COLOR_HEX = {
-  grey: '#9aa0a6',
-  blue: '#1a73e8',
-  red: '#d93025',
-  yellow: '#f9ab00',
-  green: '#188038',
-  pink: '#d01884',
-  purple: '#a142f4',
-  cyan: '#007b83',
-  orange: '#fa903e',
-};
-
 function buildTabIcon(tab) {
   const icon = h('span', { class: 'tab-row__icon' });
   const fallbackLetter = (tab.title || '?').trim().charAt(0).toUpperCase();
@@ -307,31 +318,6 @@ function buildTabIcon(tab) {
     icon.textContent = fallbackLetter;
   }
   return icon;
-}
-
-function buildMoveSelect(record, tab, currentGroupId) {
-  const options = [h('option', { value: '', disabled: true }, '移动到…')];
-  for (const win of record.windows || []) {
-    for (const g of win.groups || []) {
-      if (g.id === currentGroupId) continue;
-      options.push(h('option', { value: `${win.id}::${g.id}` }, `${win.title || '未命名窗口'} / ${g.name}`));
-    }
-  }
-  const sel = h(
-    'select',
-    {
-      class: 'record-move-select',
-      'aria-label': '移动到分组',
-      dataset: { act: 'move-target', recordId: record.id, tabId: tab.id },
-      onChange: (e) => {
-        const v = e.target.value;
-        if (v) doMoveTab(record.id, tab.id, v);
-      },
-    },
-    options,
-  );
-  sel.value = '';
-  return sel;
 }
 
 function tabDescription(tab) {
@@ -396,9 +382,125 @@ function renderTabDescEditor(record, tab) {
   );
 }
 
-function renderRecordTab(record, group, tab) {
-  const isMoving = state.moveTabId === tab.id;
-  const canMove = totalGroups(record) > 1;
+function renderBatchMoveBar(record) {
+  if (!isBatchSelectable(record)) return null;
+  const ids = recordTabIds(record);
+  const selectedCount = ids.filter((id) => state.batchTabIds.has(id)).length;
+  const total = ids.length;
+  return h(
+    'div',
+    { class: 'record-batch', dataset: { recordId: record.id } },
+    h('span', { class: 'record-batch__count' }, `已选 ${selectedCount} 个标签`),
+    h(
+      'button',
+      {
+        class: 'link-btn',
+        type: 'button',
+        dataset: { act: 'batch-select-all', recordId: record.id },
+        disabled: selectedCount >= total,
+      },
+      '全选',
+    ),
+    h(
+      'button',
+      {
+        class: 'link-btn',
+        type: 'button',
+        dataset: { act: 'batch-clear' },
+        disabled: state.batchTabIds.size === 0,
+      },
+      '清空',
+    ),
+  );
+}
+
+function renderBatchDock() {
+  if (mode !== 'manual' || !state.batchTabIds.size) return null;
+  const selectedCount = state.batchTabIds.size;
+
+  const recordButtons = [];
+  for (const record of state.records) {
+    recordButtons.push(
+      h(
+        'button',
+        {
+          class: 'batch-dock__group',
+          type: 'button',
+          title: record.name || '未命名记录',
+          dataset: { act: 'batch-move-to', targetId: record.id },
+        },
+        h('span', { class: 'batch-dock__group-name' }, record.name || '未命名记录'),
+        h('span', { class: 'batch-dock__group-meta' }, `${totalTabs(record)} 个标签`),
+      ),
+    );
+  }
+
+  return h(
+    'aside',
+    { class: 'batch-dock', 'aria-label': '批量移动标签' },
+    h(
+      'div',
+      { class: 'batch-dock__head' },
+      h('strong', { class: 'batch-dock__count' }, `已选 ${selectedCount} 个标签`),
+      h(
+        'button',
+        {
+          class: 'link-btn',
+          type: 'button',
+          dataset: { act: 'batch-clear' },
+        },
+        '清空',
+      ),
+    ),
+    h(
+      'div',
+      { class: 'batch-dock__section' },
+      h('p', { class: 'batch-dock__title' }, '移动到记录'),
+      h('div', { class: 'batch-dock__groups' }, recordButtons),
+    ),
+    h(
+      'div',
+      { class: 'batch-dock__section batch-dock__new' },
+      h('p', { class: 'batch-dock__title' }, '新建记录'),
+      h(
+        'div',
+        { class: 'batch-dock__new-row' },
+        h('input', {
+          class: 'batch-dock__input',
+          type: 'text',
+          placeholder: '输入新记录名',
+          maxlength: '40',
+          value: state.batchNewRecordName,
+          'aria-label': '新记录名称',
+          dataset: { batchNewRecordInput: '1' },
+          onInput: (e) => {
+            state.batchNewRecordName = e.target.value;
+          },
+          onKeydown: (e) => {
+            if (e.key === 'Enter' && !e.isComposing) {
+              e.preventDefault();
+              doCreateRecordAndMove();
+            }
+          },
+        }),
+        h(
+          'button',
+          {
+            class: 'btn btn--sm btn--primary',
+            type: 'button',
+            dataset: { act: 'batch-create-record' },
+          },
+          '新建并移入',
+        ),
+      ),
+      h('p', { class: 'batch-dock__hint' }, '新记录将出现在列表顶部'),
+    ),
+  );
+}
+
+function renderRecordTab(record, tab) {
+  const selectable = isBatchSelectable(record);
+  const selected = selectable && state.batchTabIds.has(tab.id);
   const description = tabDescription(tab);
   const editingDesc = isEditingDesc(record, tab);
   const canEditDesc = mode === 'manual';
@@ -425,22 +527,6 @@ function renderRecordTab(record, group, tab) {
           description ? '编辑描述' : '添加描述',
         )
       : null,
-    isMoving
-      ? [
-          buildMoveSelect(record, tab, group.id),
-          h('button', { class: 'link-btn', type: 'button', dataset: { act: 'cancel-move-tab' } }, '取消'),
-        ]
-      : canMove
-        ? h(
-            'button',
-            {
-              class: 'link-btn',
-              type: 'button',
-              dataset: { act: 'begin-move-tab', recordId: record.id, tabId: tab.id },
-            },
-            '移动',
-          )
-        : null,
     h(
       'button',
       {
@@ -454,7 +540,16 @@ function renderRecordTab(record, group, tab) {
 
   return h(
     'li',
-    { class: 'tab-row record-tab' },
+    { class: `tab-row record-tab${selected ? ' is-selected' : ''}` },
+    selectable
+      ? h('input', {
+          class: 'tab-row__check record-tab__check',
+          type: 'checkbox',
+          checked: selected,
+          'aria-label': `选择标签 ${tab.title || tab.url || '未命名'}`,
+          dataset: { act: 'toggle-batch-tab', recordId: record.id, tabId: tab.id },
+        })
+      : null,
     buildTabIcon(tab),
     h(
       'div',
@@ -481,10 +576,6 @@ function renderRecordTab(record, group, tab) {
   );
 }
 
-function aiGroupKey(item) {
-  return `${item.windowIndex}:${item.groupIndex}`;
-}
-
 function renderAiPanel(record) {
   const ai = state.ai;
   if (!ai || ai.recordId !== record.id) return null;
@@ -494,7 +585,7 @@ function renderAiPanel(record) {
       h(
         'div',
         { class: 'record-ai__head' },
-        h('strong', {}, 'AI 重新命名/摘要'),
+        h('strong', {}, 'AI 摘要'),
         h('span', { class: 'record-ai__hint' }, '正在请求 AI 建议…'),
       ),
       h(
@@ -507,7 +598,7 @@ function renderAiPanel(record) {
   }
   if (ai.error) {
     panel.append(
-      h('div', { class: 'record-ai__head' }, h('strong', {}, 'AI 重新命名/摘要')),
+      h('div', { class: 'record-ai__head' }, h('strong', {}, 'AI 摘要')),
       h('p', { class: 'record-ai__error', role: 'alert' }, ai.error),
       h(
         'div',
@@ -527,7 +618,6 @@ function renderAiPanel(record) {
     return panel;
   }
 
-  const items = ai.items || [];
   const currentSummary =
     typeof ai.currentSummary === 'string'
       ? ai.currentSummary
@@ -535,15 +625,13 @@ function renderAiPanel(record) {
         ? record.summary.trim()
         : '';
   const summaryDiffers = !!ai.summary && ai.summary !== currentSummary;
-  const selectedGroups = items.filter((item) => item.selected).length;
-  const selectedCount = selectedGroups + (summaryDiffers && ai.summarySelected ? 1 : 0);
-  const allSelected = items.length > 0 && selectedGroups === items.length;
+  const selectedCount = summaryDiffers && ai.summarySelected ? 1 : 0;
 
   panel.append(
     h(
       'div',
       { class: 'record-ai__head' },
-      h('strong', {}, 'AI 重新命名/摘要'),
+      h('strong', {}, 'AI 摘要'),
       h('span', { class: 'record-ai__hint' }, '确认前不会修改记录'),
     ),
   );
@@ -571,65 +659,8 @@ function renderAiPanel(record) {
           : h('span', { class: 'record-ai__hint' }, '与现有摘要一致'),
       ),
     );
-  }
-
-  if (items.length) {
-    panel.append(
-      h(
-        'div',
-        { class: 'record-ai__groups' },
-        h(
-          'div',
-          { class: 'record-ai__groups-head' },
-          h('span', { class: 'record-ai__title' }, `分组命名建议（${items.length}）`),
-          h(
-            'label',
-            { class: 'record-ai__select-all' },
-            h('input', {
-              type: 'checkbox',
-              checked: allSelected,
-              disabled: ai.applying,
-              dataset: { act: 'ai-toggle-all' },
-            }),
-            '全选分组',
-          ),
-        ),
-        h(
-          'ul',
-          { class: 'record-ai__list' },
-          items.map((item) => {
-            const winTitle = (record.windows || [])[item.windowIndex]?.title || `窗口 ${item.windowIndex + 1}`;
-            return h(
-              'li',
-              { class: 'record-ai__item' },
-              h(
-                'label',
-                { class: 'record-ai__item-label' },
-                h('input', {
-                  type: 'checkbox',
-                  checked: !!item.selected,
-                  disabled: ai.applying,
-                  dataset: { act: 'ai-toggle-group', groupKey: aiGroupKey(item) },
-                }),
-                h('span', { class: 'record-ai__group-path' }, `${winTitle} / ${item.originalName}`),
-                h('span', { class: 'record-ai__arrow' }, '→'),
-                h('span', { class: 'record-ai__new-name' }, item.suggestedName),
-              ),
-            );
-          }),
-        ),
-      ),
-    );
-  }
-
-  if (!items.length && !summaryDiffers) {
-    panel.append(
-      h(
-        'p',
-        { class: 'record-ai__hint' },
-        ai.summary ? 'AI 未返回可替换的分组命名建议。' : 'AI 未返回可替换的命名或摘要建议。',
-      ),
-    );
+  } else {
+    panel.append(h('p', { class: 'record-ai__hint' }, 'AI 未返回可替换的摘要建议。'));
   }
 
   panel.append(
@@ -662,37 +693,30 @@ function renderExpanded(record) {
     ? h('p', { class: 'record-card__summary record-card__summary--detail', title: summary }, summary)
     : null;
   const aiPanel = renderAiPanel(record);
-  if (!record.windows || !record.windows.length) {
-    return h('div', { class: 'record-card__body' }, summaryEl, aiPanel, h('p', { class: 'empty' }, '该记录没有标签页。'));
+  const batchBar = renderBatchMoveBar(record);
+  const tabs = [];
+  for (const win of record.windows || []) {
+    for (const g of win.groups || []) {
+      for (const t of g.tabs || []) tabs.push(t);
+    }
+  }
+  if (!tabs.length) {
+    return h(
+      'div',
+      { class: 'record-card__body' },
+      summaryEl,
+      aiPanel,
+      batchBar,
+      h('p', { class: 'empty' }, '该记录没有标签页。'),
+    );
   }
   return h(
     'div',
     { class: 'record-card__body' },
     summaryEl,
     aiPanel,
-    record.windows.map((win) =>
-      h(
-        'div',
-        { class: 'record-window' },
-        h('div', { class: 'record-window__title' }, win.title || '未命名窗口'),
-        (win.groups || []).map((group) => {
-          const barColor =
-            RECORD_GROUP_COLOR_HEX[group.color] || (group.source === 'rule' ? '#111111' : '#c7c7c7');
-          return h(
-            'div',
-            { class: 'group' },
-            h(
-              'div',
-              { class: 'group__head' },
-              h('span', { class: 'group__bar', style: { background: barColor } }),
-              h('span', { class: 'group__name' }, group.name),
-              h('span', { class: 'group__count' }, String((group.tabs || []).length)),
-            ),
-            h('ul', { class: 'tab-list' }, (group.tabs || []).map((t) => renderRecordTab(record, group, t))),
-          );
-        }),
-      ),
-    ),
+    batchBar,
+    h('ul', { class: 'tab-list' }, tabs.map((t) => renderRecordTab(record, t))),
   );
 }
 
@@ -763,7 +787,7 @@ function renderRecord(record) {
         h(
           'div',
           { class: 'record-card__meta' },
-          `${formatTime(record.createdAt)} · ${kindLabel(record.kind)} · ${(record.windows || []).length} 个窗口 · ${totalTabs(record)} 个标签`,
+          `${formatTime(record.createdAt)} · ${kindLabel(record.kind)} · ${totalTabs(record)} 个标签`,
         ),
         !expanded && record.summary
           ? h(
@@ -815,7 +839,7 @@ function renderRecord(record) {
               },
               state.ai && state.ai.recordId === record.id && (state.ai.loading || state.ai.applying)
                 ? 'AI 处理中…'
-                : 'AI 重新命名/摘要',
+                : 'AI 摘要',
             )
           : null,
         !editing
@@ -847,7 +871,6 @@ function onSearchInput(value) {
   searchTimer = setTimeout(() => {
     if (!active) return;
     state.limit = PAGE_SIZE;
-    state.moveTabId = null;
     render();
   }, 150);
 }
@@ -989,6 +1012,7 @@ function render() {
   }
   const prevActive = document.activeElement;
   const refocusSearch = !!(prevActive && prevActive.id === 'rec-search');
+  const refocusNewRecord = !!(prevActive && prevActive.dataset && prevActive.dataset.batchNewRecordInput);
   const meta = VIEW_META[mode];
 
   const head = h(
@@ -1021,29 +1045,6 @@ function render() {
     );
     return;
   }
-
-  const groupNames = allGroupNames();
-  if (state.groupFilter && !groupNames.includes(state.groupFilter)) {
-    state.groupFilter = '';
-  }
-
-  const filterSel = h(
-    'select',
-    {
-      id: 'rec-group-filter',
-      class: 'rec-filter',
-      'aria-label': '按组筛选',
-      onChange: (e) => {
-        state.groupFilter = e.target.value;
-        state.limit = PAGE_SIZE;
-        state.moveTabId = null;
-        render();
-      },
-    },
-    h('option', { value: '' }, '全部组'),
-    groupNames.map((name) => h('option', { value: name }, name)),
-  );
-  filterSel.value = state.groupFilter;
 
   const searchInput = h('input', {
     id: 'rec-search',
@@ -1107,7 +1108,6 @@ function render() {
         'div',
         { class: 'records-toolbar' },
         searchInput,
-        filterSel,
         h(
           'span',
           { class: 'records-count' },
@@ -1140,6 +1140,7 @@ function render() {
       ),
       body,
     ),
+    renderBatchDock(),
   );
 
   if (state.editingId) {
@@ -1170,6 +1171,17 @@ function render() {
         /* search inputs may not support setSelectionRange in all engines */
       }
     }
+  } else if (refocusNewRecord) {
+    const input = container.querySelector('input[data-batch-new-record-input]');
+    if (input) {
+      input.focus();
+      const len = input.value.length;
+      try {
+        input.setSelectionRange(len, len);
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   if (scrollTargetId) {
@@ -1190,7 +1202,6 @@ function startRename(recordId) {
   state.draftingName = record.name || '';
   state.editingDesc = null;
   state.draftingDesc = '';
-  state.moveTabId = null;
   render();
 }
 
@@ -1203,7 +1214,6 @@ function startEditTabDesc(recordId, tabId) {
   state.draftingName = '';
   state.editingDesc = { recordId, tabId };
   state.draftingDesc = tabDescription(found.tab);
-  state.moveTabId = null;
   render();
 }
 
@@ -1324,6 +1334,8 @@ async function doDeleteRecord(recordId) {
       state.ai = null;
       aiRun += 1;
     }
+    for (const id of recordTabIds(record)) state.batchTabIds.delete(id);
+    if (!state.batchTabIds.size) clearBatchSelection();
     state.records = state.records.filter((r) => r.id !== recordId);
     showToast({ message: '记录已移入回收站', type: 'success', duration: 3500 });
     if (active) render();
@@ -1356,7 +1368,7 @@ async function doDeleteTab(recordId, tabId) {
     cleanupRecord(record);
     record.updatedAt = Date.now();
     await put('records', record);
-    if (state.moveTabId === tabId) state.moveTabId = null;
+    if (state.batchTabIds.delete(tabId) && !state.batchTabIds.size) clearBatchSelection();
     if (state.editingDesc && state.editingDesc.recordId === recordId && state.editingDesc.tabId === tabId) {
       state.editingDesc = null;
       state.draftingDesc = '';
@@ -1372,49 +1384,124 @@ async function doDeleteTab(recordId, tabId) {
   }
 }
 
-async function doMoveTab(recordId, tabId, targetKey) {
-  if (busy) return;
-  const record = getRecord(recordId);
-  if (!record) return;
-  const found = findTab(record, tabId);
-  if (!found) return;
-
-  const [targetWinId, targetGroupId] = targetKey.split('::');
-  let targetGroup = null;
-  let targetWinTitle = '';
-  for (const win of record.windows || []) {
-    if (win.id !== targetWinId) continue;
-    for (const g of win.groups || []) {
-      if (g.id === targetGroupId) {
-        targetGroup = g;
-        targetWinTitle = win.title || '';
+async function doMoveTabs(targetId) {
+  if (busy || mode !== 'manual') return;
+  if (!state.batchTabIds.size) return;
+  const target = getRecord(targetId);
+  if (!target) {
+    showToast({ message: '目标记录不存在', type: 'error', duration: 3000 });
+    return;
+  }
+  const selectedIds = new Set(state.batchTabIds);
+  const moving = [];
+  const dirty = new Map();
+  for (const record of state.records) {
+    if (record === target) continue;
+    for (const win of record.windows || []) {
+      for (const g of win.groups || []) {
+        for (const t of g.tabs || []) {
+          if (selectedIds.has(t.id)) {
+            moving.push({ group: g, tab: t });
+            dirty.set(record.id, record);
+          }
+        }
       }
     }
   }
-  if (!targetGroup || targetGroup === found.group) {
-    state.moveTabId = null;
-    render();
+  if (!moving.length) {
+    clearBatchSelection();
+    showToast({ message: '所选标签已在该记录中', type: 'success', duration: 3000 });
+    if (active) render();
     return;
   }
-
   busy = true;
   try {
-    const [tab] = found.group.tabs.splice(found.tabIndex, 1);
-    cleanupRecord(record);
-    targetGroup.tabs.push(tab);
-    record.updatedAt = Date.now();
-    await put('records', record);
-    state.moveTabId = null;
+    for (const item of moving) {
+      const idx = item.group.tabs.findIndex((t) => t.id === item.tab.id);
+      if (idx !== -1) item.group.tabs.splice(idx, 1);
+    }
+    appendTabsToRecord(target, moving.map((item) => item.tab));
+    dirty.set(target.id, target);
+    for (const record of dirty.values()) {
+      cleanupRecord(record);
+      record.updatedAt = Date.now();
+      await put('records', record);
+    }
+    clearBatchSelection();
     showToast({
-      message: `已移动到「${targetWinTitle ? `${targetWinTitle} / ` : ''}${targetGroup.name}」`,
+      message: `已移动 ${moving.length} 个标签到「${target.name || '未命名记录'}」`,
       type: 'success',
-      duration: 3000,
+      duration: 3500,
     });
     if (active) render();
   } catch (err) {
-    console.error('[TabStow] move tab failed', err);
-    state.moveTabId = null;
+    console.error('[TabStow] move tabs failed', err);
     showToast({ message: `移动失败：${err.message}`, type: 'error', duration: 6000 });
+    refresh();
+  } finally {
+    busy = false;
+  }
+}
+
+async function doCreateRecordAndMove() {
+  if (busy || mode !== 'manual') return;
+  if (!state.batchTabIds.size) return;
+  const input = container ? container.querySelector('input[data-batch-new-record-input]') : null;
+  const name = String(input ? input.value : state.batchNewRecordName).trim();
+  if (!name) {
+    showToast({ message: '请输入新记录名称', type: 'error', duration: 3000 });
+    return;
+  }
+  if (name.length > 40) {
+    showToast({ message: '记录名称最多 40 字', type: 'error', duration: 3000 });
+    return;
+  }
+  const selectedIds = new Set(state.batchTabIds);
+  const moving = [];
+  const dirty = new Map();
+  for (const record of state.records) {
+    for (const win of record.windows || []) {
+      for (const g of win.groups || []) {
+        for (const t of g.tabs || []) {
+          if (selectedIds.has(t.id)) {
+            moving.push({ group: g, tab: t });
+            dirty.set(record.id, record);
+          }
+        }
+      }
+    }
+  }
+  if (!moving.length) {
+    clearBatchSelection();
+    if (active) render();
+    return;
+  }
+  busy = true;
+  const now = Date.now();
+  const newRecord = { id: uid(), name, kind: 'manual', createdAt: now, updatedAt: now, windows: [] };
+  try {
+    for (const item of moving) {
+      const idx = item.group.tabs.findIndex((t) => t.id === item.tab.id);
+      if (idx !== -1) item.group.tabs.splice(idx, 1);
+    }
+    appendTabsToRecord(newRecord, moving.map((item) => item.tab));
+    for (const record of dirty.values()) {
+      cleanupRecord(record);
+      record.updatedAt = now;
+      await put('records', record);
+    }
+    await put('records', newRecord);
+    state.records.unshift(newRecord);
+    clearBatchSelection();
+    showToast({
+      message: `已新建记录「${name}」并移入 ${moving.length} 个标签`,
+      type: 'success',
+      duration: 3500,
+    });
+    if (active) render();
+  } catch (err) {
+    console.error('[TabStow] create record and move tabs failed', err);
+    showToast({ message: `新建记录失败：${err.message}`, type: 'error', duration: 6000 });
     refresh();
   } finally {
     busy = false;
@@ -1486,7 +1573,6 @@ async function doAiPreview(recordId) {
   if (state.ai && state.ai.applying) return;
   const run = ++aiRun;
   state.expanded.add(recordId);
-  state.moveTabId = null;
   state.ai = {
     recordId,
     loading: true,
@@ -1740,7 +1826,6 @@ function onClick(e) {
       } else {
         state.expanded.add(recordId);
       }
-      state.moveTabId = null;
       render();
       break;
     }
@@ -1778,22 +1863,6 @@ function onClick(e) {
     case 'ai-cancel':
       cancelAiPreview();
       break;
-    case 'ai-toggle-group': {
-      if (!state.ai || state.ai.applying) break;
-      const key = btn.dataset.groupKey;
-      const item = (state.ai.items || []).find((it) => aiGroupKey(it) === key);
-      if (!item) break;
-      item.selected = !!btn.checked;
-      render();
-      break;
-    }
-    case 'ai-toggle-all': {
-      if (!state.ai || state.ai.applying) break;
-      const checked = !!btn.checked;
-      for (const item of state.ai.items || []) item.selected = checked;
-      render();
-      break;
-    }
     case 'ai-toggle-summary':
       if (!state.ai || state.ai.applying) break;
       state.ai.summarySelected = !!btn.checked;
@@ -1835,13 +1904,33 @@ function onClick(e) {
     case 'open-record-tab':
       doOpenTab(recordId, tabId);
       break;
-    case 'begin-move-tab':
-      state.moveTabId = tabId;
+    case 'toggle-batch-tab': {
+      if (mode !== 'manual') break;
+      const record = getRecord(recordId);
+      if (!record || !isBatchSelectable(record)) break;
+      if (btn.checked) state.batchTabIds.add(tabId);
+      else state.batchTabIds.delete(tabId);
+      if (!state.batchTabIds.size) clearBatchSelection();
       render();
       break;
-    case 'cancel-move-tab':
-      state.moveTabId = null;
+    }
+    case 'batch-select-all': {
+      if (mode !== 'manual') break;
+      const record = getRecord(recordId);
+      if (!record || !isBatchSelectable(record)) break;
+      for (const id of recordTabIds(record)) state.batchTabIds.add(id);
       render();
+      break;
+    }
+    case 'batch-clear':
+      clearBatchSelection();
+      render();
+      break;
+    case 'batch-move-to':
+      doMoveTabs(btn.dataset.targetId);
+      break;
+    case 'batch-create-record':
+      doCreateRecordAndMove();
       break;
     case 'delete-record-tab':
       doDeleteTab(recordId, tabId);
@@ -1870,7 +1959,6 @@ export function attachRecordsView(el, options = {}) {
   state.loading = true;
   state.error = null;
   state.query = '';
-  state.groupFilter = '';
   state.limit = PAGE_SIZE;
   state.expanded = new Set();
   state.editingId = null;
@@ -1878,7 +1966,7 @@ export function attachRecordsView(el, options = {}) {
   state.editingDesc = null;
   state.draftingDesc = '';
   state.savingDesc = false;
-  state.moveTabId = null;
+  clearBatchSelection();
   state.targetId = null;
   state.ai = null;
   state.snapshotConfig = null;
@@ -1923,7 +2011,7 @@ export function detachRecordsView() {
     targetTimer = null;
   }
   composing = false;
-  state.moveTabId = null;
+  clearBatchSelection();
   state.editingId = null;
   state.draftingName = '';
   state.editingDesc = null;

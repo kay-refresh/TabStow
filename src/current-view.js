@@ -8,6 +8,9 @@ const state = {
   windows: [],
   selected: new Set(),
   windowNames: new Map(),
+  collapsedGroups: new Set(),
+  searchCollapsed: new Set(),
+  query: '',
   loading: true,
   error: null,
   deferred: false,
@@ -24,6 +27,8 @@ let saving = false;
 let spyRaf = null;
 let jumpKey = null;
 let jumpTimer = null;
+let searchTimer = null;
+let composing = false;
 
 function formatStamp(ts = Date.now()) {
   const d = new Date(ts);
@@ -39,9 +44,50 @@ function hostOf(url) {
   }
 }
 
+function isSearching() {
+  return !!state.query.trim();
+}
+
+function collapsedSet() {
+  return isSearching() ? state.searchCollapsed : state.collapsedGroups;
+}
+
+function isGroupCollapsed(key) {
+  return collapsedSet().has(key);
+}
+
+function tabMatchesQuery(tab, group, needle) {
+  const parts = [tab.title || '', tab.url || '', hostOf(tab.url || ''), group.name || ''];
+  return parts.some((part) => String(part).toLowerCase().includes(needle));
+}
+
+function filteredWindows() {
+  const needle = state.query.trim().toLowerCase();
+  if (!needle) return state.windows;
+  const out = [];
+  for (const win of state.windows) {
+    const groups = [];
+    for (const group of win.groups) {
+      const tabs = group.tabs.filter((tab) => tabMatchesQuery(tab, group, needle));
+      if (tabs.length) groups.push({ ...group, tabs });
+    }
+    if (groups.length) out.push({ ...win, groups });
+  }
+  return out;
+}
+
+function countTabs(windows) {
+  let n = 0;
+  for (const win of windows || []) {
+    for (const g of win.groups || []) n += g.tabs.length;
+  }
+  return n;
+}
+
 function allTabIds() {
   const ids = [];
-  for (const win of state.windows) {
+  const windows = isSearching() ? filteredWindows() : state.windows;
+  for (const win of windows) {
     for (const g of win.groups) {
       for (const t of g.tabs) ids.push(t.tabId);
     }
@@ -53,6 +99,13 @@ function windowTitleFor(win) {
   const draft = state.windowNames.get(win.windowId);
   const title = (draft !== undefined ? draft : win.defaultTitle) || '';
   return title.trim() || win.defaultTitle || '未命名窗口';
+}
+
+function groupKeyFor(win, group, index) {
+  if (group.source === 'native' && group.groupId != null) return `${win.windowId}:g:${group.groupId}`;
+  if (group.source === 'rule') return `${win.windowId}:rule:${group.name}`;
+  if (group.source === 'none' || !group.source) return `${win.windowId}:none`;
+  return `${win.windowId}:${group.source}:${group.name}:${index}`;
 }
 
 function isEditingWindowName() {
@@ -92,17 +145,24 @@ function scheduleRefresh() {
 function pruneState() {
   const validTabs = new Set();
   const validWindows = new Set();
+  const validGroupKeys = new Set();
   for (const win of state.windows) {
     validWindows.add(win.windowId);
-    for (const g of win.groups) {
+    win.groups.forEach((g, gi) => {
+      validGroupKeys.add(groupKeyFor(win, g, gi));
       for (const t of g.tabs) validTabs.add(t.tabId);
-    }
+    });
   }
   for (const id of [...state.selected]) {
     if (!validTabs.has(id)) state.selected.delete(id);
   }
   for (const id of [...state.windowNames.keys()]) {
     if (!validWindows.has(id)) state.windowNames.delete(id);
+  }
+  for (const set of [state.collapsedGroups, state.searchCollapsed]) {
+    for (const key of [...set]) {
+      if (!validGroupKeys.has(key)) set.delete(key);
+    }
   }
 }
 
@@ -151,14 +211,55 @@ function setSavingUi(flag) {
   if (!flag) updateToolbarState();
 }
 
-function buildToolbar() {
+function onSearchInput(value) {
+  const wasSearching = isSearching();
+  state.query = value;
+  const searching = isSearching();
+  if (wasSearching !== searching) state.searchCollapsed.clear();
+  clearTimeout(searchTimer);
+  if (composing) return;
+  searchTimer = setTimeout(() => {
+    if (!active) return;
+    render();
+  }, 150);
+}
+
+function buildToolbar({ matchedTabs = 0, totalTabs = 0 } = {}) {
   const count = state.selected.size;
+  const searching = isSearching();
+  const searchInput = h('input', {
+    id: 'current-search',
+    class: 'current-search',
+    type: 'search',
+    placeholder: '搜索标签标题、URL、域名或分组',
+    'aria-label': '搜索当前标签页',
+    value: state.query,
+    autocomplete: 'off',
+    onInput: (e) => {
+      if (e.isComposing) {
+        composing = true;
+        return;
+      }
+      onSearchInput(e.target.value);
+    },
+    onCompositionstart: () => {
+      composing = true;
+    },
+    onCompositionend: (e) => {
+      composing = false;
+      onSearchInput(e.target.value);
+    },
+  });
   return h(
     'div',
     { class: 'toolbar' },
     h(
       'div',
       { class: 'toolbar__left' },
+      searchInput,
+      searching
+        ? h('span', { class: 'current-search__count' }, `匹配 ${matchedTabs} / 共 ${totalTabs} 个标签`)
+        : null,
       h('span', { class: 'toolbar__count', id: 'sel-count' }, `已选 ${count} 个`),
       h('button', { class: 'link-btn', type: 'button', dataset: { act: 'select-all' } }, '全选'),
       h('button', { class: 'link-btn', type: 'button', dataset: { act: 'clear-selection' } }, '清空'),
@@ -247,30 +348,56 @@ function groupBarColor(group) {
 }
 
 function renderGroup(group, win, key) {
+  const collapsed = isGroupCollapsed(key);
   return h(
     'div',
-    { class: 'group', dataset: { groupKey: key } },
+    { class: `group${collapsed ? ' is-collapsed' : ''}`, dataset: { groupKey: key } },
     h(
-      'div',
-      { class: 'group__head' },
+      'button',
+      {
+        class: 'group__head',
+        type: 'button',
+        title: collapsed ? '展开分组' : '收起分组',
+        'aria-expanded': collapsed ? 'false' : 'true',
+        dataset: { act: 'toggle-group', groupKey: key },
+      },
+      h('span', { class: 'group__chevron', 'aria-hidden': 'true' }, collapsed ? '▸' : '▾'),
       h('span', { class: 'group__bar', style: { background: groupBarColor(group) } }),
       h('span', { class: 'group__name' }, group.name),
       h('span', { class: 'group__count' }, String(group.tabs.length)),
     ),
-    h('ul', { class: 'tab-list' }, group.tabs.map((t) => renderTabRow(t, win))),
+    h('ul', { class: 'tab-list', hidden: collapsed }, group.tabs.map((t) => renderTabRow(t, win))),
   );
 }
 
-function collectGroupEntries() {
+function toggleGroupCollapsed(groupEl, key) {
+  const set = collapsedSet();
+  const collapsed = !set.has(key);
+  if (collapsed) set.add(key);
+  else set.delete(key);
+  groupEl.classList.toggle('is-collapsed', collapsed);
+  const head = groupEl.querySelector('.group__head');
+  if (head) {
+    head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    head.title = collapsed ? '展开分组' : '收起分组';
+  }
+  const chevron = groupEl.querySelector('.group__chevron');
+  if (chevron) chevron.textContent = collapsed ? '▸' : '▾';
+  const list = groupEl.querySelector('.tab-list');
+  if (list) list.hidden = collapsed;
+  updateScrollSpy();
+}
+
+function collectGroupEntries(windows = state.windows) {
   const counts = new Map();
-  for (const win of state.windows) {
+  for (const win of windows) {
     for (const g of win.groups) counts.set(g.name, (counts.get(g.name) || 0) + 1);
   }
   const entries = [];
-  state.windows.forEach((win, wi) => {
+  windows.forEach((win, wi) => {
     win.groups.forEach((group, gi) => {
       entries.push({
-        key: `${win.windowId}:${gi}`,
+        key: groupKeyFor(win, group, gi),
         win,
         winIndex: wi,
         group,
@@ -307,8 +434,8 @@ function buildGroupNavList(entries) {
   );
 }
 
-function buildGroupRail() {
-  const entries = collectGroupEntries();
+function buildGroupRail(windows = state.windows) {
+  const entries = collectGroupEntries(windows);
   if (!entries.length) return null;
   const total = entries.length;
   return [
@@ -396,9 +523,13 @@ function jumpToGroup(key) {
   if (openPanel) openPanel.open = false;
 }
 
-function renderWindow(win, winIndex) {
+function renderWindow(win, winIndex, { filtered = false } = {}) {
   const draft = state.windowNames.get(win.windowId);
   const title = draft !== undefined ? draft : win.defaultTitle;
+  const shownCount = win.groups.reduce((n, g) => n + g.tabs.length, 0);
+  const meta = filtered
+    ? `匹配 ${shownCount} / 共 ${win.tabCount} 个标签${win.focused ? ' · 当前窗口' : ''}`
+    : `${win.tabCount} 个标签${win.focused ? ' · 当前窗口' : ''}`;
 
   return h(
     'article',
@@ -425,7 +556,7 @@ function renderWindow(win, winIndex) {
             }
           },
         }),
-        h('span', { class: 'window-card__meta' }, `${win.tabCount} 个标签${win.focused ? ' · 当前窗口' : ''}`),
+        h('span', { class: 'window-card__meta' }, meta),
       ),
       h(
         'div',
@@ -442,13 +573,22 @@ function renderWindow(win, winIndex) {
         ),
       ),
     ),
-    h('div', { class: 'window-card__groups' }, win.groups.map((g, gi) => renderGroup(g, win, `${win.windowId}:${gi}`))),
+    h(
+      'div',
+      { class: 'window-card__groups' },
+      win.groups.map((g, gi) => renderGroup(g, win, groupKeyFor(win, g, gi))),
+    ),
   );
 }
 
 function render() {
   if (!active || !container) return;
   state.deferred = false;
+  const prevActive = document.activeElement;
+  const refocusSearch = !!(prevActive && prevActive.id === 'current-search');
+  const prevSelection = refocusSearch
+    ? { start: prevActive.selectionStart, end: prevActive.selectionEnd }
+    : null;
 
   if (state.loading && !state.windows.length) {
     mount(container, h('section', { class: 'section' }, h('p', { class: 'empty' }, '正在读取标签页…')));
@@ -475,14 +615,25 @@ function render() {
     { class: 'section-head' },
     h('p', { class: 'section__kicker' }, '01 / 当前标签'),
     h('h2', { class: 'section__title' }, '当前标签'),
-    h('p', { class: 'section__desc' }, '实时查看所有 Chrome 窗口的标签页，按窗口与原生分组展示，勾选后保存或保存并关闭。'),
+    h(
+      'p',
+      { class: 'section__desc' },
+      '实时查看所有 Chrome 窗口的标签页，按窗口与原生分组展示，支持搜索筛选，勾选后保存或保存并关闭。',
+    ),
   );
 
   if (!state.windows.length) {
     state.activeGroupKey = null;
+    state.query = '';
+    state.searchCollapsed.clear();
     mount(container, h('section', { class: 'section' }, head, h('p', { class: 'empty' }, '当前没有打开的标签页。')));
     return;
   }
+
+  const searching = isSearching();
+  const windows = searching ? filteredWindows() : state.windows;
+  const totalTabs = countTabs(state.windows);
+  const matchedTabs = searching ? countTabs(windows) : totalTabs;
 
   mount(
     container,
@@ -497,13 +648,32 @@ function render() {
         h(
           'div',
           { class: 'current-main' },
-          buildToolbar(),
-          h('div', { class: 'window-list' }, state.windows.map((win, wi) => renderWindow(win, wi))),
+          buildToolbar({ matchedTabs, totalTabs }),
+          windows.length
+            ? h(
+                'div',
+                { class: 'window-list' },
+                windows.map((win, wi) => renderWindow(win, wi, { filtered: searching })),
+              )
+            : h('p', { class: 'empty' }, '没有匹配的标签页。'),
         ),
-        buildGroupRail(),
+        buildGroupRail(windows),
       ),
     ),
   );
+
+  if (refocusSearch) {
+    const input = container.querySelector('#current-search');
+    if (input) {
+      input.focus();
+      const pos = input.value.length;
+      const start = prevSelection && typeof prevSelection.start === 'number' ? prevSelection.start : pos;
+      const end = prevSelection && typeof prevSelection.end === 'number' ? prevSelection.end : pos;
+      try {
+        input.setSelectionRange(start, end);
+      } catch {}
+    }
+  }
 
   updateScrollSpy();
 }
@@ -700,6 +870,11 @@ function onClick(e) {
     case 'open-tab':
       activateTab(Number(btn.dataset.tabId), Number(btn.dataset.windowId));
       break;
+    case 'toggle-group': {
+      const groupEl = btn.closest('.group');
+      if (groupEl) toggleGroupCollapsed(groupEl, btn.dataset.groupKey);
+      break;
+    }
     case 'jump-group':
       jumpToGroup(btn.dataset.groupKey);
       break;
@@ -741,5 +916,8 @@ export function detachCurrentView() {
     clearTimeout(jumpTimer);
     jumpTimer = null;
   }
+  clearTimeout(searchTimer);
+  searchTimer = null;
+  composing = false;
   jumpKey = null;
 }
